@@ -13,7 +13,7 @@ def test_kaskada_odpowiada_z_drugiej_sekcji_z_nota(monkeypatch, atrapa_pipeline)
 
 
 def test_kaskada_odmawia_dla_pytania_poza_domena_mimo_dwoch_etapow(monkeypatch, atrapa_pipeline):
-    wynik = pipeline.run('jak ugotowac makaron', strona='kupujacy',
+    wynik = pipeline.run('kto wygral mundial w 2018', strona='kupujacy',
                          bez_korekty=True, sedzia=False, lang='pl')
     assert wynik['powod_odmowy'] == 'prog_rerank'
     assert wynik['agent'] == ''

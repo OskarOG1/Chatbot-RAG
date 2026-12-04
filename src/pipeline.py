@@ -3,7 +3,8 @@ import faiss
 from rankings import search_reranked_multi, normalizacja
 from agents import (answer_stream, answer_ogolna_stream, przepisz_zapytanie,
                     czy_kontekst_odpowiada, napisz_email, sedzia_kategoria_mail)
-from guards import sprawdz, bez_ogonkow
+from guards import sprawdz, sprawdz_historie, bez_ogonkow
+from agents_core import PROMPTY
 from spell import correct, tokenize_words, MIN_DLUGOSC, lematy as lematy_lemma
 from lang_config import LANG
 import ogolna
@@ -32,6 +33,8 @@ class ModeleLeniwe(dict):
 MODELE = ModeleLeniwe()
 OKNO_HISTORII = 3
 OKNO_JAWNEJ_ODMOWY = 160
+DLUGOSC_SHINGLA_WYCIEKU = int(os.getenv('DLUGOSC_SHINGLA_WYCIEKU', '6'))
+MIN_TRAFIEN_WYCIEKU = int(os.getenv('MIN_TRAFIEN_WYCIEKU', '2'))
 K_SUROWE_SEKCJI = int(os.getenv('K_SUROWE_SEKCJI', '18'))
 K_CHUNKOW_SEKCJI = int(os.getenv('K_CHUNKOW_SEKCJI', '8'))
 MARGINES_KONTEKSTU = float(os.getenv('MARGINES_KONTEKSTU', '4'))
@@ -252,6 +255,40 @@ def jawna_odmowa_na_starcie(tekst: str, lang: str = 'pl') -> bool:
     return any(wzorzec.search(okno) for wzorzec in wzorce_odmowy(lang, 'jawna_odmowa_zwroty'))
 
 
+def slowa_wycieku(tekst: str) -> list[str]:
+    return re.findall(r'\w+', bez_ogonkow(tekst.lower()))
+
+
+@lru_cache(maxsize=4)
+def shingle_promptow(lang: str) -> frozenset:
+    teksty = []
+
+    def zbierz(wartosc):
+        if isinstance(wartosc, str):
+            teksty.append(wartosc)
+        elif isinstance(wartosc, dict):
+            for element in wartosc.values():
+                zbierz(element)
+        elif isinstance(wartosc, (list, tuple)):
+            for element in wartosc:
+                zbierz(element)
+    zbierz(PROMPTY[lang])
+    wynik = set()
+    for tekst in teksty:
+        slowa = slowa_wycieku(tekst)
+        for i in range(len(slowa) - DLUGOSC_SHINGLA_WYCIEKU + 1):
+            wynik.add(' '.join(slowa[i:i + DLUGOSC_SHINGLA_WYCIEKU]))
+    return frozenset(wynik)
+
+
+def wyciek_promptu(tekst: str, lang: str = 'pl') -> bool:
+    slowa = slowa_wycieku(tekst)
+    shingle = shingle_promptow(lang)
+    trafienia = sum(1 for i in range(len(slowa) - DLUGOSC_SHINGLA_WYCIEKU + 1)
+                    if ' '.join(slowa[i:i + DLUGOSC_SHINGLA_WYCIEKU]) in shingle)
+    return trafienia >= MIN_TRAFIEN_WYCIEKU
+
+
 def skazone_tokeny(query: str) -> set:
     trafienia = set()
     for wzorzec in PII_WZORCE:
@@ -467,6 +504,11 @@ def sekcja_z_bramkami(zapytanie_ret: str, query_emb, strona: str, query: str, hi
                                             'bramki_pominiete': bramki_pominiete, 'cechy': cechy}}
         return
 
+    if wyciek_promptu(odpowiedz['tekst'], lang):
+        yield {'typ': 'rezultat', 'dane': {'powod_odmowy': 'wyciek_promptu',
+                                            'bramki_pominiete': bramki_pominiete, 'cechy': cechy}}
+        return
+
     oferta = None
     oferta_kategoria = None
     artykuly_maila = {kat['artykul'] for kat in cfg['mail_kategorie'].values()}
@@ -575,6 +617,10 @@ def probuj_druga_sekcje(zapytanie_ret: str, query: str, history: list[dict],
 
     if jawna_odmowa_na_starcie(odpowiedz['tekst'], lang):
         yield rezultat_odmowy('jawna_odmowa')
+        return
+
+    if wyciek_promptu(odpowiedz['tekst'], lang):
+        yield rezultat_odmowy('wyciek_promptu')
         return
 
     oferta = None
@@ -690,7 +736,7 @@ def run_stream(query:str, bielik_model:str | None=None,
                                    if w.get('role') == 'user' and w.get('content')), None)
 
     yield krok(cfg['kroki']['sprawdzam_pytanie'])
-    wynik_guardu = sprawdz(query, cfg['guardy'])
+    wynik_guardu = sprawdz(query, cfg['guardy']) or sprawdz_historie(history, cfg['guardy'])
     if wynik_guardu:
         powod, nazwa_guardu = wynik_guardu
         yield wynik({'agent': '', 'answer': powod, 'sources': [], 'citations': [],
@@ -735,6 +781,10 @@ def run_stream(query:str, bielik_model:str | None=None,
         mail_emb = embed_query(lang, kat_cfg['zapytanie'])
         mail_chunks = search_reranked_multi(kat_cfg['zapytanie'], mail_emb, ['kupujacy'], k=3, k_surowe=12, lang=lang)
         szkic = napisz_email(history + [{'role': 'user', 'content': query}], mail_chunks, lang, kategoria)
+        if wyciek_promptu(szkic['tekst'], lang):
+            yield wynik({'agent': '', 'answer': cfg['guardy']['injekcja'], 'sources': [], 'citations': [],
+                         'doprecyzowanie': None, 'powod_odmowy': 'wyciek_promptu'})
+            return
         yield wynik({'agent': 'email', 'answer': szkic['tekst'],
                      'sources': list(dict.fromkeys(c['url'] for c, _ in mail_chunks)),
                      'citations': [], 'doprecyzowanie': None, 'oferta': None, 'tryb': 'email',

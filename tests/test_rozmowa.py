@@ -140,10 +140,12 @@ def test_pipeline_powitanie_z_pytaniem_idzie_do_rag(monkeypatch, atrapa_pipeline
 
 
 def test_pipeline_poza_domena_nadal_odmawia(monkeypatch, atrapa_pipeline):
-    for pytanie in ('jaka jest stolica Francji', 'napisz wiersz o jesieni'):
-        wynik = pipeline.run(pytanie, strona='kupujacy', bez_korekty=True, sedzia=False, lang='pl')
-        assert wynik['powod_odmowy'] == 'prog_rerank'
-        assert wynik['agent'] == ''
+    wynik = pipeline.run('jaka jest stolica Francji', strona='kupujacy', bez_korekty=True, sedzia=False, lang='pl')
+    assert wynik['powod_odmowy'] == 'prog_rerank'
+    assert wynik['agent'] == ''
+    wynik = pipeline.run('napisz wiersz o jesieni', strona='kupujacy', bez_korekty=True, sedzia=False, lang='pl')
+    assert wynik['powod_odmowy'] == 'guard_injekcja'
+    assert wynik['agent'] == ''
 
 
 def test_pipeline_sterowanie_uzywa_poprzedniego_pytania_i_stylu(monkeypatch, atrapa_pipeline):

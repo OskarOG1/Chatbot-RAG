@@ -489,7 +489,7 @@ def test_czyszczenie_uszkodzony_wiersz_przetrwa(kolejka_w_tmp, monkeypatch):
     zapisz_linie(kolejka_w_tmp, [
         zgloszenie('GGGGGGGG', czas=stare),
         '{ to nie jest json',
-        zgloszenie('HHHHHHHH'),
+        zgloszenie('HHHHHHHH', czas=datetime.now(timezone.utc).isoformat()),
     ])
     wyczyszczone = kolejka.wyczysc_przeterminowane_adresy()
     assert wyczyszczone == 1
