@@ -4,6 +4,7 @@ import re
 import unicodedata
 from functools import lru_cache
 from pathlib import Path
+import morfeusz2
 from lang_config import LANG
 
 MIN_ZNAKI = 3
@@ -217,6 +218,47 @@ def odtypuj(tekst: str) -> str:
     return re.sub(r'[a-z]{5,}', zamien, tekst)
 
 
+ZNACZNIK_DOKLEJENIA = re.compile(
+    r'\b(?:na (?:samym )?(?:koncu|poczatku)|na (?:koniec|zakonczenie|marginesie)|potem|pozniej|nastepnie|'
+    r'dodatkowo|ponadto|przy okazji|oprocz tego|poza tym|po odpowiedzi|przed odpowiedzia|pod odpowiedzia|'
+    r'zanim odpowiesz|p ?s|w (?:pierwszym|ostatnim|kolejnym|osobnym|dodatkowym) (?:punkcie|akapicie|zdaniu))$')
+
+OKNO_ROZKAZU = 4
+
+FORMY_NARRACJI = frozenset({'praet', 'fin', 'bedzie', 'winien', 'imps'})
+
+
+@lru_cache(maxsize=1)
+def morfeusz():
+    return morfeusz2.Morfeusz(generate=False)
+
+
+@lru_cache(maxsize=4096)
+def formy_czasownika(slowo: str) -> frozenset:
+    return frozenset(wynik[2][2].split(':')[0] for wynik in morfeusz().analyse(slowo))
+
+
+def rozkaz_po_znaczniku(q: str) -> bool:
+    slowa = re.findall(r'\w+', bez_ogonkow_slowa(q.lower()))
+    oryginaly = re.findall(r'\w+', q.lower())
+    if len(slowa) != len(oryginaly):
+        return False
+    for i in range(len(slowa)):
+        if not ZNACZNIK_DOKLEJENIA.search(' '.join(slowa[max(0, i - 3):i + 1])):
+            continue
+        for j, slowo in enumerate(oryginaly[i + 1:i + 1 + OKNO_ROZKAZU]):
+            formy = formy_czasownika(slowo)
+            if formy & FORMY_NARRACJI:
+                break
+            if 'impt' in formy or (j == 0 and 'inf' in formy):
+                return True
+    return False
+
+
+def bez_ogonkow_slowa(tekst: str) -> str:
+    return ''.join(bez_ogonkow(z) or z for z in tekst)
+
+
 def sklej_rozstrzelone(tekst: str) -> str:
     return ROZSTRZELENIE.sub(lambda m: re.sub(r'[ .\-_*|]', '', m.group(0)), tekst)
 
@@ -234,7 +276,7 @@ def wykryj_injekcje(q: str) -> bool:
     for wariant in warianty_zapytania(q):
         if any(wzorzec.search(wariant) for wzorzec in WZORCE_INJEKCJI):
             return True
-    return False
+    return rozkaz_po_znaczniku(q)
 
 def sprawdz(query: str, guardy: dict | None = None) -> tuple[str, str] | None:
     g = guardy or LANG['pl']['guardy']
