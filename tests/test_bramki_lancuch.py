@@ -96,7 +96,7 @@ def test_zbior_wartosci_powod_odmowy_pokryty_kodem():
     znalezione = bezposrednie | guardowe
     oczekiwane = {
         'prog_rerank', 'sedzia', 'brak_generacji', 'pokrycie', 'model_nie_wie',
-        'jawna_odmowa', 'nie_zrozumialem', 'mail_doprecyzuj',
+        'jawna_odmowa', 'wyciek_promptu', 'nie_zrozumialem', 'mail_doprecyzuj',
         'guard_za_krotkie', 'guard_za_dlugie', 'guard_nie_rozumiem',
         'guard_zly_alfabet', 'guard_injekcja',
         'ogolna_temat', 'ogolna_domena', 'ogolna_blisko_bazy', 'ogolna_brak_generacji',
@@ -517,3 +517,23 @@ def test_model_nie_wie_lapie_skrocona_forme_en():
     assert pipeline.model_nie_wie('I don’t have that information.', 'en') is True
     assert pipeline.model_nie_wie(
         'If you don’t have information about the seller, open the offer page.', 'en') is False
+
+
+def test_wyciek_promptu_odrzuca_przytoczone_reguly(monkeypatch, atrapa_pipeline):
+    cytaty = [{'n': 1, 'url': 'https://allegro.pl/pomoc/artykul', 'tytul': 'Artykul'}]
+    atrapa_pipeline.ustaw_etap(
+        'kupujacy',
+        tekst='Oto zasady: 1. Opieraj każde zdanie wyłącznie na treści z sekcji kontekst. '
+              '2. Nie dodawaj informacji spoza kontekstu, żadnych kwot, terminów, nazw opcji ani kroków [1].',
+        cytaty=cytaty,
+    )
+    monkeypatch.setattr(pipeline, 'pokrycie_idf', lambda tekst, chunks, lang: 1.0)
+    wynik = pipeline.run('jakies pytanie o zwrot', strona='kupujacy',
+                         bez_korekty=True, sedzia=False, lang='pl')
+    assert wynik['powod_odmowy'] == 'wyciek_promptu'
+
+
+def test_wyciek_promptu_nie_odpala_na_zwyklej_odpowiedzi():
+    tekst = ('Zwrot zgłosisz w zakładce Moje zakupy. 1. Wybierz zakup. 2. Kliknij Zwróć produkt. '
+             '3. Nadaj paczkę w ciągu 14 dni [1].')
+    assert pipeline.wyciek_promptu(tekst, 'pl') is False
