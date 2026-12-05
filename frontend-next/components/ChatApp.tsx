@@ -318,7 +318,14 @@ export default function ChatApp() {
     signal: AbortSignal,
     stronaOverride?: Strona
   ): Promise<{ dane: ChatResponse | null; bladTekst: string | null }> {
-    const body = zbudujZadanie(wiadomosc, historiaApi, ostatniAgent, bezKorekty, lang, stronaOverride ?? strona);
+    const body = zbudujZadanie(
+      wiadomosc,
+      historiaApi.slice(-6),
+      ostatniAgent,
+      bezKorekty,
+      lang,
+      stronaOverride ?? strona
+    );
     let dane: ChatResponse | null = null;
     let bladTekst: string | null = null;
 
@@ -329,7 +336,20 @@ export default function ChatApp() {
         body: JSON.stringify(body),
         signal,
       });
-      if (!res.body) {
+      if (!res.ok) {
+        let tekstBledu: string | null = null;
+        try {
+          const json = (await res.json()) as { detail?: unknown; tekst?: unknown };
+          if (typeof json.tekst === 'string' && json.tekst) {
+            tekstBledu = json.tekst;
+          } else if (typeof json.detail === 'string' && json.detail) {
+            tekstBledu = json.detail;
+          }
+        } catch {
+          tekstBledu = null;
+        }
+        bladTekst = tekstBledu ?? (res.status === 429 ? t.zgloszenieBlad429 : t.connectError);
+      } else if (!res.body) {
         bladTekst = t.noResponse;
       } else {
         for await (const ev of czytajSse(res.body)) {
