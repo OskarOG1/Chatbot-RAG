@@ -1,6 +1,6 @@
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 from contextlib import asynccontextmanager
 from typing import Literal
 import pipeline
@@ -142,9 +142,7 @@ def sygnal_bramki_pominiete_aktywny() -> bool:
 
 
 def cache_zdatny(request: 'ChatRequest') -> bool:
-    return (not request.history and not request.agent_poprzedni and not request.przepisz
-            and request.bielik_model is None and request.sedzia is None
-            and request.ogolna is None and not request.bez_korekty)
+    return not request.history and not request.agent_poprzedni
 
 
 def cache_klucz(lang: str, message: str, strona: str) -> tuple:
@@ -156,15 +154,18 @@ def cache_pobierz(klucz: tuple) -> dict | None:
         wynik = _cache.get(klucz)
         if wynik is not None:
             _cache.move_to_end(klucz)
-        return wynik
+            return dict(wynik)
+        return None
 
 
 def cache_zapisz(klucz: tuple, wynik: dict) -> None:
+    if wynik.get('bramki_pominiete'):
+        return
     if (not wynik.get('agent') and wynik.get('tryb') != 'ogolna'
             and wynik.get('powod_odmowy') != 'prog_rerank'):
         return
     with _zamek:
-        _cache[klucz] = wynik
+        _cache[klucz] = dict(wynik)
         _cache.move_to_end(klucz)
         if len(_cache) > CACHE_MAX:
             _cache.popitem(last=False)
@@ -525,33 +526,19 @@ async def lifespan(app: FastAPI):
     EGZEKUTOR_SEDZIEGO.shutdown(wait=False, cancel_futures=True)
 
 MAX_ZNAKI_WPISU = int(os.getenv('MAX_ZNAKI_WPISU', '8000'))
-MAX_WPISOW_HISTORII = int(os.getenv('MAX_WPISOW_HISTORII', '100'))
+MAX_WPISOW_HISTORII = int(os.getenv('MAX_WPISOW_HISTORII', '6'))
 
 class Wiadomosc(BaseModel):
    role: Literal['user', 'assistant']
    content: str = Field(min_length=1, max_length=MAX_ZNAKI_WPISU)
 
-MODELE_DOZWOLONE = frozenset(koszty.CENNIK)
-
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=MAX_ZNAKI * 2)
-    bielik_model: str |None = None
     history: list[Wiadomosc] = Field(default=[], max_length=MAX_WPISOW_HISTORII)
-    agent_poprzedni: str | None = None
-    przepisz: bool = False
-    bez_korekty: bool = False
-    sedzia: bool | None = None
+    agent_poprzedni: str | None = Field(default=None, max_length=32)
     lang: Literal['pl', 'en'] | None = None
     strona: Literal['kupujacy', 'sprzedajacy'] = 'kupujacy'
-    ogolna: bool | None = None
-
-    @field_validator('bielik_model')
-    @classmethod
-    def bielik_model_z_bialej_listy(cls, wartosc: str | None) -> str | None:
-        if wartosc is not None and wartosc not in MODELE_DOZWOLONE:
-            raise ValueError('Niedozwolona nazwa modelu.')
-        return wartosc
 
 class Cytat(BaseModel):
    n: int
@@ -644,11 +631,10 @@ def chat(request: ChatRequest, http_request: Request):
         cache_hit = wynik is not None
         zuzycie = None
         if wynik is None:
-            wynik = run(request.message, bielik_model=request.bielik_model,
+            wynik = run(request.message,
                         history=[w.model_dump() for w in request.history],
-                        agent_poprzedni=request.agent_poprzedni, przepisz=request.przepisz,
-                        bez_korekty=request.bez_korekty, sedzia=request.sedzia, lang=lang, strona=strona,
-                        warstwa_ogolna=request.ogolna)
+                        agent_poprzedni=request.agent_poprzedni,
+                        lang=lang, strona=strona)
             zuzycie = koszty.podsumowanie()
             if klucz:
                 cache_zapisz(klucz, wynik)
@@ -690,11 +676,10 @@ def chat_stream(request: ChatRequest, http_request: Request):
                 loguj_zapytanie(lang, cached, time.perf_counter() - start, True, request.message, request.strona,
                                 None, id_zapytania)
                 return
-            for ev in run_stream(request.message, bielik_model=request.bielik_model,
+            for ev in run_stream(request.message,
                                  history=[w.model_dump() for w in request.history],
-                                 agent_poprzedni=request.agent_poprzedni, przepisz=request.przepisz,
-                                 bez_korekty=request.bez_korekty, sedzia=request.sedzia, lang=lang, strona=strona,
-                                 warstwa_ogolna=request.ogolna):
+                                 agent_poprzedni=request.agent_poprzedni,
+                                 lang=lang, strona=strona):
                 if ev['typ'] == 'wynik':
                     wynik = ev['dane']
                     dane_wysylki = {k: v for k, v in wynik.items() if k != 'cechy'}
@@ -763,7 +748,8 @@ def send_email(request: WyslijZadanie, http_request: Request):
     if not korekta:
         zarejestruj_ticket(ticket, email)
     loguj_wysylke(lang, request.kategoria, ticket, True)
-    print(f'wysylka: ticket={ticket} kategoria={request.kategoria} sukces=True')
+    kategoria_log = re.sub(r'[\x00-\x1f\x7f]+', ' ', request.kategoria).strip() if request.kategoria else None
+    print(f'wysylka: ticket={ticket} kategoria={kategoria_log} sukces=True')
     return WyslijOdpowiedz(ticket=ticket)
 
 
@@ -848,7 +834,8 @@ def admin_oceny(http_request: Request, dni: int | None = Query(default=None, ge=
     wpisy = statystyki.filtruj(wpisy_logu(), lang=lang, strona=strona, od=od, do=do)
     przypadki = statystyki.przypadki_ocen(wpisy, dni=dni)
     if not admin_token_poprawny(http_request):
-        przypadki = [{k: v for k, v in p.items() if k not in ('pytanie', 'odpowiedz')}
+        przypadki = [{k: v for k, v in p.items()
+                      if k not in ('pytanie', 'odpowiedz', 'id_zapytania', 'cechy')}
                      for p in przypadki]
     return {'razem': len(przypadki), 'przypadki': przypadki}
 

@@ -104,36 +104,56 @@ def test_cache_zdatny_prawda_dla_domyslnego_zadania():
 @pytest.mark.parametrize('pola', [
     {'history': [{'role': 'user', 'content': 'poprzednie pytanie'}]},
     {'agent_poprzedni': 'konto'},
-    {'przepisz': True},
-    {'bielik_model': 'google/gemini-2.5-flash'},
-    {'sedzia': False},
-    {'bez_korekty': True},
 ])
 def test_cache_zdatny_falszywe_dla_kazdego_warunku(pola):
     req = api.ChatRequest(message='jak zmienic haslo', **pola)
     assert api.cache_zdatny(req) is False
 
 
-# biala lista bielik_model
+def test_chat_ignoruje_wewnetrzne_przelaczniki_i_nie_daje_422(client, monkeypatch):
+    wywolania = []
+
+    def atrapa_run(*args, **kwargs):
+        wywolania.append((args, kwargs))
+        return {'agent': 'konto', 'answer': 'ok', 'sources': [], 'citations': []}
+
+    monkeypatch.setattr(api, 'run', atrapa_run)
+    odp = client.post('/chat', json={
+        'message': 'jak zmienic haslo',
+        'bielik_model': 'niedozwolony-model',
+        'sedzia': False,
+        'ogolna': True,
+        'bez_korekty': True,
+        'przepisz': True,
+    })
+    assert odp.status_code == 200
+    assert len(wywolania) == 1
+    _, kwargs = wywolania[0]
+    for klucz in ('bielik_model', 'sedzia', 'ogolna', 'warstwa_ogolna', 'bez_korekty', 'przepisz'):
+        assert klucz not in kwargs
 
 
-def test_bielik_model_brak_pola_przechodzi():
-    req = api.ChatRequest(message='jak zmienic haslo')
-    assert req.bielik_model is None
+def test_chat_stream_ignoruje_wewnetrzne_przelaczniki_i_nie_daje_422(client, monkeypatch):
+    wywolania = []
 
+    def atrapa_stream(*args, **kwargs):
+        wywolania.append((args, kwargs))
+        yield {'typ': 'wynik', 'dane': {'agent': 'konto', 'answer': 'ok', 'sources': [], 'citations': []}}
 
-@pytest.mark.parametrize('model', list(api.MODELE_DOZWOLONE))
-def test_bielik_model_z_listy_przechodzi(model):
-    req = api.ChatRequest(message='jak zmienic haslo', bielik_model=model)
-    assert req.bielik_model == model
-
-
-def test_bielik_model_spoza_listy_daje_422(client, monkeypatch):
-    monkeypatch.setattr(api, 'run', lambda *a, **k: (_ for _ in ()).throw(
-        AssertionError('run nie powinno zostac wywolane dla niedozwolonego modelu')))
-    odp = client.post('/chat', json={'message': 'jak zmienic haslo',
-                                     'bielik_model': 'niedozwolony-model'})
-    assert odp.status_code == 422
+    monkeypatch.setattr(api, 'run_stream', atrapa_stream)
+    odp = client.post('/chat/stream', json={
+        'message': 'jak zmienic haslo',
+        'bielik_model': 'niedozwolony-model',
+        'sedzia': False,
+        'ogolna': True,
+        'bez_korekty': True,
+        'przepisz': True,
+    })
+    assert odp.status_code == 200
+    assert len(wywolania) == 1
+    _, kwargs = wywolania[0]
+    for klucz in ('bielik_model', 'sedzia', 'ogolna', 'warstwa_ogolna', 'bez_korekty', 'przepisz'):
+        assert klucz not in kwargs
 
 
 def test_cache_pobierz_trzyma_zamek_do_konca_wiec_rownolegly_zapis_czeka(monkeypatch):
@@ -207,6 +227,23 @@ def test_cache_zapisz_odrzuca_odmowy_niedeterministyczne_o7(powod):
     klucz = ('pl', f'test-{powod}', 0, 'kupujacy')
     api.cache_zapisz(klucz, {'agent': '', 'powod_odmowy': powod})
     assert api.cache_pobierz(klucz) is None
+
+
+def test_cache_zapisz_odrzuca_wynik_z_pominieta_bramka():
+    klucz = ('pl', 'test-bramki', 0, 'kupujacy')
+    api.cache_zapisz(klucz, {'agent': 'konto', 'answer': 'ok', 'bramki_pominiete': ['sedzia']})
+    assert api.cache_pobierz(klucz) is None
+
+
+def test_cache_pobierz_zwraca_kopie_odporna_na_mutacje():
+    klucz = ('pl', 'test-kopia', 0, 'kupujacy')
+    api.cache_zapisz(klucz, {'agent': 'konto', 'answer': 'ok', 'bramki_pominiete': []})
+    pierwszy = api.cache_pobierz(klucz)
+    pierwszy['id'] = 'zmutowane'
+    pierwszy['answer'] = 'inne'
+    drugi = api.cache_pobierz(klucz)
+    assert 'id' not in drugi
+    assert drugi['answer'] == 'ok'
 
 
 # sygnal bramki_pominiete (A7)
@@ -305,10 +342,12 @@ def test_guard_za_dlugie_osiagalny_zamiast_422(monkeypatch, client):
 def test_chat_stream_krok_przed_wynikiem_i_jeden_komunikat_o_stronie(monkeypatch, atrapa_pipeline, client):
     atrapa_pipeline.ustaw_etap('sprzedajacy', tekst='Odpowiedz z sekcji sprzedazy.')
     monkeypatch.setattr(pipeline, 'pokrycie_idf', lambda tekst, chunks, lang: 1.0)
+    monkeypatch.setattr(pipeline, 'SEDZIA_ON', False)
+    monkeypatch.setattr(pipeline, 'correct',
+                        lambda q, lang='pl': {'poprawione': q, 'nieznane': [], 'zmieniono': False})
 
     odpowiedz = client.post('/chat/stream', json={
         'message': 'jakies pytanie o sprzedaz', 'lang': 'pl', 'strona': 'kupujacy',
-        'bez_korekty': True, 'sedzia': False,
     })
     assert odpowiedz.status_code == 200
 
