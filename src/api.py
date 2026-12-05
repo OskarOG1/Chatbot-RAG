@@ -15,6 +15,7 @@ from collections import deque, OrderedDict
 from datetime import datetime, timezone
 from email.utils import parseaddr
 from pathlib import Path
+import copy
 import csv
 import httpx
 import io
@@ -154,7 +155,7 @@ def cache_pobierz(klucz: tuple) -> dict | None:
         wynik = _cache.get(klucz)
         if wynik is not None:
             _cache.move_to_end(klucz)
-            return dict(wynik)
+            return copy.deepcopy(wynik)
         return None
 
 
@@ -165,7 +166,7 @@ def cache_zapisz(klucz: tuple, wynik: dict) -> None:
             and wynik.get('powod_odmowy') != 'prog_rerank'):
         return
     with _zamek:
-        _cache[klucz] = dict(wynik)
+        _cache[klucz] = copy.deepcopy(wynik)
         _cache.move_to_end(klucz)
         if len(_cache) > CACHE_MAX:
             _cache.popitem(last=False)

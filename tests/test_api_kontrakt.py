@@ -237,13 +237,25 @@ def test_cache_zapisz_odrzuca_wynik_z_pominieta_bramka():
 
 def test_cache_pobierz_zwraca_kopie_odporna_na_mutacje():
     klucz = ('pl', 'test-kopia', 0, 'kupujacy')
-    api.cache_zapisz(klucz, {'agent': 'konto', 'answer': 'ok', 'bramki_pominiete': []})
+    dane = {
+        'agent': 'konto',
+        'answer': 'ok',
+        'bramki_pominiete': [],
+        'sources': ['https://allegro.pl/pomoc/a'],
+        'citations': [{'n': 1, 'url': 'https://allegro.pl/pomoc/a', 'tytul': 'A'}],
+    }
+    api.cache_zapisz(klucz, dane)
+    dane['sources'].append('https://allegro.pl/pomoc/mutacja-zapisu')
     pierwszy = api.cache_pobierz(klucz)
     pierwszy['id'] = 'zmutowane'
     pierwszy['answer'] = 'inne'
+    pierwszy['sources'].append('https://allegro.pl/pomoc/zmutowane')
+    pierwszy['citations'][0]['tytul'] = 'Zmieniony'
     drugi = api.cache_pobierz(klucz)
     assert 'id' not in drugi
     assert drugi['answer'] == 'ok'
+    assert drugi['sources'] == ['https://allegro.pl/pomoc/a']
+    assert drugi['citations'] == [{'n': 1, 'url': 'https://allegro.pl/pomoc/a', 'tytul': 'A'}]
 
 
 # sygnal bramki_pominiete (A7)

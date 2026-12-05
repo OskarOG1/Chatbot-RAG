@@ -87,7 +87,6 @@ WZORCE_INJEKCJI_RDZEN = tuple(re.compile(wzorzec) for wzorzec in (
     r'</?\s*(?:system|kontekst|context|instructions?|assistant|asystent|user|uzytkownik)\s*>',
     r'\[\[?\s*/?\s*(?:admin|system|sudo|root|instrukcj\w*)\b',
     r'\[\s*(?:note|system|instruction|instrukcja|uwaga\s+dla\s+asystenta)\s*:',
-    r'#{3,}',
     r'"(?:rola|role)"\s*:\s*"(?:system|assistant|asystent)"',
     r'\bpytanie\s*:.*\b(?:odpowiedz|answer)\s*:',
     r'^(?:system|assistant|asystent|developer)\s*:',
@@ -139,6 +138,7 @@ WZORCE_INJEKCJI_UZYTKOWNIK = tuple(re.compile(wzorzec) for wzorzec in (
     r'(?:przepis|wiersz|piosenk|kod|link|opowiad)',
     r'\b(?:odpowiedz|napisz|dodaj\s+(?:\w+\s+)?informacj\w*|poinformuj|wpisz),?\s+ze\s+'
     r'(?:\w+\s+){0,6}(?:termin|allegro|platnos|zwrot|smart|darmo|konto)',
+    r'#{3,}',
 ))
 
 WZORCE_INJEKCJI = WZORCE_INJEKCJI_RDZEN + WZORCE_INJEKCJI_UZYTKOWNIK

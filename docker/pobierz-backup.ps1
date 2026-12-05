@@ -1,9 +1,9 @@
 $ErrorActionPreference = 'Stop'
 
-if (-not $env:BACKUP_SERWER) {
+if ([string]::IsNullOrWhiteSpace($env:BACKUP_SERWER)) {
     throw "Ustaw zmienna srodowiskowa BACKUP_SERWER (np. uzytkownik@host), skrypt nie ma domyslnego serwera."
 }
-$Serwer = $env:BACKUP_SERWER
+$Serwer = $env:BACKUP_SERWER.Trim()
 $ZdalnyKatalog = if ($env:BACKUP_ZDALNY_KATALOG) { $env:BACKUP_ZDALNY_KATALOG } else { '/opt/backup/rag' }
 
 $KatalogSkryptu = Split-Path -Parent $MyInvocation.MyCommand.Path
