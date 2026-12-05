@@ -459,7 +459,8 @@ def test_oceny_bez_pytania_i_odpowiedzi_bez_tokenu(client, monkeypatch):
     monkeypatch.setattr(api, 'ADMIN_TOKEN', 'tajne')
     zapisz_log(api.LOG_ANALYTICS, [
         {'czas': '2026-08-18T10:00:00+00:00', 'id': 'aaaaaaaaaaaaaaaa', 'lang': 'pl',
-         'strona': 'kupujacy', 'wynik': 'odmowa', 'powod': 'sedzia'},
+         'strona': 'kupujacy', 'wynik': 'odmowa', 'powod': 'sedzia',
+         'cechy': {'rerank_top1': 2.0, 'chunkow': 5, 'sedzia_ok': False, 'etap': 1}},
         {'czas': '2026-08-18T10:00:05+00:00', 'typ': 'ocena', 'ocena': 'dol',
          'id_zapytania': 'aaaaaaaaaaaaaaaa', 'lang': 'pl', 'strona': 'kupujacy',
          'pytanie': 'jak zwrocic towar', 'odpowiedz': 'nie wiem'},
@@ -469,6 +470,8 @@ def test_oceny_bez_pytania_i_odpowiedzi_bez_tokenu(client, monkeypatch):
     przypadek_bez = bez_tokenu.json()['przypadki'][0]
     assert 'pytanie' not in przypadek_bez
     assert 'odpowiedz' not in przypadek_bez
+    assert 'id_zapytania' not in przypadek_bez
+    assert 'cechy' not in przypadek_bez
     assert bez_tokenu.json()['razem'] == 1
 
     z_tokenem = client.get('/admin/oceny', headers={'x-admin-token': 'tajne'})
@@ -476,6 +479,8 @@ def test_oceny_bez_pytania_i_odpowiedzi_bez_tokenu(client, monkeypatch):
     przypadek_z = z_tokenem.json()['przypadki'][0]
     assert przypadek_z['pytanie'] == 'jak zwrocic towar'
     assert przypadek_z['odpowiedz'] == 'nie wiem'
+    assert przypadek_z['id_zapytania'] == 'aaaaaaaaaaaaaaaa'
+    assert przypadek_z['cechy'] == {'rerank_top1': 2.0, 'chunkow': 5, 'sedzia_ok': False, 'etap': 1}
     assert z_tokenem.json()['razem'] == 1
 
 

@@ -5,6 +5,7 @@ import koszty
 import itertools
 import os
 import re
+import sys
 
 OGOLNA_MAX_TOKENS = int(os.getenv('OGOLNA_MAX_TOKENS', '220'))
 
@@ -149,13 +150,18 @@ def przepisz_zapytanie(query: str, history: list[dict] | None, bielik_model: str
         {'role': 'system', 'content': p['przepisz_system']},
         {'role': 'user', 'content': f"{rozmowa}\nuser: {query}\n\n{p['przepisz_label']}:"},
     ]
-    with nowy_klient(model=nazwa) as k:
-        odp = k.chat.completions.create(
-            model=nazwa,
-            messages=wiadomosci,
-            stream=False,
-            stop=['\n', f"{p['pytanie_label']}:"],
-        )
-    tekst = re.sub(r'<\|.*?\|>', '', odp.choices[0].message.content).strip()
-    koszty.dodaj_z_odpowiedzi(nazwa, odp, wiadomosci, tekst)
-    return tekst or query
+    try:
+        with nowy_klient(model=nazwa) as k:
+            odp = k.chat.completions.create(
+                model=nazwa,
+                messages=wiadomosci,
+                stream=False,
+                stop=['\n', f"{p['pytanie_label']}:"],
+            )
+        tekst = re.sub(r'<\|.*?\|>', '', odp.choices[0].message.content).strip()
+        koszty.dodaj_z_odpowiedzi(nazwa, odp, wiadomosci, tekst)
+        return tekst or query
+    except Exception as e:
+        print(f'UWAGA: przepisanie zapytania nieudane ({type(e).__name__}: {e})',
+              file=sys.stderr, flush=True)
+        return query

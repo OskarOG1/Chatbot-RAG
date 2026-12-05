@@ -123,11 +123,24 @@ def test_potwierdzenie_w_jezyku_zadania(monkeypatch, resend_env, lang):
     import wysylka
     z_falszywym = FalszywyKlient()
     monkeypatch.setattr(wysylka.httpx, 'Client', lambda *a, **k: z_falszywym)
-    wysylka.wyslij_potwierdzenie('klient@example.com', 'zwrot', 'Temat', 'Tresc', lang=lang)
+    wysylka.wyslij_potwierdzenie('klient@example.com', 'zwrot', 'Temat', 'Poufna tresc klienta', lang=lang)
     fraza = wysylka.LANG[lang]['wysylka']['klauzula']
     assert len(z_falszywym.wyslane) == 2
     assert fraza in z_falszywym.wyslane[1]['text']
+    assert 'zwrot' in z_falszywym.wyslane[1]['text']
+    assert 'Poufna tresc klienta' not in z_falszywym.wyslane[1]['text']
     assert 'klient@example.com' in z_falszywym.wyslane[0]['text']
+    assert 'Poufna tresc klienta' in z_falszywym.wyslane[0]['text']
+
+
+def test_potwierdzenie_czysci_znaki_kontrolne_z_kategorii(monkeypatch, resend_env):
+    import wysylka
+    z_falszywym = FalszywyKlient()
+    monkeypatch.setattr(wysylka.httpx, 'Client', lambda *a, **k: z_falszywym)
+    wysylka.wyslij_potwierdzenie('klient@example.com', 'zwrot\r\nBcc: atak@example.com', 'Temat', 'Tresc')
+    for wiadomosc in z_falszywym.wyslane:
+        assert '\r' not in wiadomosc['text'].split('Kategoria')[1].splitlines()[0]
+        assert 'zwrot Bcc: atak@example.com' in wiadomosc['text']
 
 
 def test_cooldown_adresu_blokuje_powtorke_a_potem_puszcza(monkeypatch):
