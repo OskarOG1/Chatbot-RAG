@@ -26,7 +26,7 @@ Cały łańcuch napisany bez frameworka RAG. Zależności produkcyjne to `senten
 | Odpowiedź bez odmowy, pełny pipeline (50 realnych pytań z forum Allegro, bez znanego źródła) | **40/50** |
 | Fałszywe odmowy na bramce pokrycia | PL 0/29 · EN 1/50 |
 | Pytania nie na temat złapane, pełny łańcuch | PL **25/26** (próg rerankera 17, sędzia 8) |
-| Testy jednostkowe | **680** testów jednostkowych (stan bazowy), CI na każdym pushu i PR |
+| Testy jednostkowe | **684** testy jednostkowe, CI na każdym pushu i PR |
 | Model odpowiadający | `MODEL` i `MODEL_EN` w `.env`, domyślnie apertus 8B; prefiks dostawcy przełącza wywołanie na OpenRouter |
 
 **Skąd te liczby.** Wiersz „trafność wyszukiwania" to pomiar z 2026-08-26 na ścieżce, która faktycznie obsługuje ruch: korekta literówek, embedding, BM25 i FAISS z RRF po obu sekcjach naraz, reranker, rozstrzygnięcie strony przez `strony.rozstrzygnij`. Zestawy: kupujący PL i EN po 50 pytań, sprzedaż PL 20, sprzedaż EN 19, wszystkie ze znanym źródłem (`Pomiary/dane_measure.json` oraz `RAG/golden_*.json`). Wcześniejsze wartości w tym wierszu (kupujący PL 0.840) pochodziły z innej konfiguracji: jedna sekcja zamiast dwóch i `k_surowe` 20 zamiast 6, więc nie są porównywalne i nie oznaczają regresji.
@@ -199,7 +199,7 @@ Pierwsze domknięcie pętli na żywym zgłoszeniu: dociągnięcie brakującego a
 ```
 src/            backend: pipeline, bramki, retrieval, agenci, API, pętla uczenia
 frontend-next/  frontend Next.js, czat i panel analityczny
-tests/          680 testów jednostkowych (stan bazowy), bez wywołań modelu
+tests/          684 testy jednostkowe, bez wywołań modelu
 docker/         compose, Dockerfile API, Caddy, skrypty kopii zapasowych
 RAG/            korpus w gicie (chunks*.json, docs*/*.md, zestaw_regresji.json); indeksy i logi poza gitem
 Pomiary/        skrypty pomiarowe i raporty (measure_*.py i outputs/ poza gitem)
