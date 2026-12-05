@@ -355,3 +355,87 @@ def test_anulowanie_sedziego_po_porzuceniu(monkeypatch, atrapa_pipeline):
     finally:
         blokada.set()
         prawdziwy.shutdown(wait=True)
+
+
+def test_wolny_sedzia_nie_trzyma_krotkiej_odpowiedzi(monkeypatch, atrapa_pipeline):
+    monkeypatch.setattr(pipeline, 'SEDZIA_BUFOR_CZAS', 0.05)
+    monkeypatch.setattr(pipeline, 'pokrycie_idf', lambda tekst, chunks, lang: 1.0)
+    agent = atrapa_pipeline.ustaw_etap('kupujacy', tekst='Odpowiedz.')
+    atrapa_pipeline.tokeny[agent] = ['a ', 'b ', 'c ']
+    atrapa_pipeline.sedzia_gotowy.set()
+    zwolnij = threading.Event()
+    werdykt_padl = threading.Event()
+
+    def sedzia(zapytanie, chunks, bielik_model=None, lang='pl', stan=None):
+        zwolnij.wait(timeout=2.0)
+        werdykt_padl.set()
+        return True
+
+    monkeypatch.setattr(pipeline, 'czy_kontekst_odpowiada', sedzia)
+    zdarzenia = pipeline.run_stream('jakies pytanie o konto', strona='kupujacy',
+                                     bez_korekty=True, sedzia=True, lang='pl')
+    teksty = []
+    try:
+        for z in zdarzenia:
+            if z['typ'] == 'token':
+                teksty.append(z['tekst'])
+                if len(teksty) == 3:
+                    break
+        assert teksty == ['a ', 'b ', 'c ']
+        assert not werdykt_padl.is_set()
+    finally:
+        zwolnij.set()
+        reszta = list(zdarzenia)
+    assert not reszta[-1]['dane'].get('powod_odmowy')
+    assert reszta[-1]['dane']['cechy']['sedzia_ok'] is True
+
+
+def test_nie_po_zwolnieniu_czasem_czeka_dluzej_niz_limit_koncowy(monkeypatch, atrapa_pipeline):
+    monkeypatch.setattr(pipeline, 'SEDZIA_BUFOR_CZAS', 0.02)
+    monkeypatch.setattr(pipeline, 'SEDZIA_CZEKANIE_KONCOWE', 0.01)
+    monkeypatch.setattr(pipeline, 'pokrycie_idf', lambda tekst, chunks, lang: 1.0)
+    agent = atrapa_pipeline.ustaw_etap('kupujacy', tekst='Odpowiedz.', sedzia=False)
+    atrapa_pipeline.tokeny[agent] = ['a ', 'b ', 'c ']
+    podmien_wolnego_sedziego(monkeypatch, atrapa_pipeline, opoznienie=0.3)
+    zdarzenia = list(pipeline.run_stream('jakies pytanie o konto', strona='kupujacy',
+                                          bez_korekty=True, sedzia=True, lang='pl',
+                                          warstwa_ogolna=False, etap2=False))
+    typy = [z['typ'] for z in zdarzenia]
+    assert typy.count('token') == 3
+    assert typy.count('reset') == 1
+    assert zdarzenia[-1]['dane']['powod_odmowy'] == 'sedzia'
+
+
+def test_uplyw_czasu_w_trakcie_strumienia_puszcza_bufor(monkeypatch, atrapa_pipeline):
+    monkeypatch.setattr(pipeline, 'SEDZIA_BUFOR_CZAS', 0.02)
+    monkeypatch.setattr(pipeline, 'SEDZIA_CZEKANIE_KONCOWE', 0.01)
+    monkeypatch.setattr(pipeline, 'pokrycie_idf', lambda tekst, chunks, lang: 1.0)
+    atrapa_pipeline.ustaw_etap('kupujacy', tekst='Odpowiedz.')
+    zwolnij = threading.Event()
+    kolejnosc = []
+
+    def sedzia(zapytanie, chunks, bielik_model=None, lang='pl', stan=None):
+        zwolnij.wait(timeout=2.0)
+        return False
+
+    def generuj(query, agent, chunks, bielik_model, history, lang, styl=None):
+        yield {'typ': 'token', 'tekst': 'a '}
+        time.sleep(0.05)
+        yield {'typ': 'token', 'tekst': 'b '}
+        kolejnosc.append('generacja trwa')
+        zwolnij.set()
+        time.sleep(0.05)
+        yield {'typ': 'token', 'tekst': 'c '}
+        yield {'typ': 'koniec', 'dane': {'tekst': 'Odpowiedz.', 'cytaty': []}}
+
+    monkeypatch.setattr(pipeline, 'czy_kontekst_odpowiada', sedzia)
+    monkeypatch.setattr(pipeline, 'answer_stream', generuj)
+    zdarzenia = []
+    for z in pipeline.run_stream('jakies pytanie o konto', strona='kupujacy', bez_korekty=True,
+                                  sedzia=True, lang='pl', warstwa_ogolna=False, etap2=False):
+        zdarzenia.append(z)
+        if z['typ'] == 'token':
+            kolejnosc.append(z['tekst'])
+    assert kolejnosc[:3] == ['a ', 'b ', 'generacja trwa']
+    assert zdarzenia[-1]['dane']['powod_odmowy'] == 'sedzia'
+    assert zdarzenia[-1]['dane']['cechy']['generacja_przerwana'] is True

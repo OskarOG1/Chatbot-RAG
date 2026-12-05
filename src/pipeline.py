@@ -18,8 +18,9 @@ import math
 import os
 import pickle
 import re
+import time
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextvars import copy_context
 from functools import lru_cache
 
@@ -43,6 +44,7 @@ SEDZIA_CZEKANIE = float(os.getenv('SEDZIA_CZEKANIE', '30'))
 SEDZIA_CZEKANIE_KONCOWE = float(os.getenv('SEDZIA_CZEKANIE_KONCOWE', '3'))
 SEDZIA_ROWNOLEGLE = int(os.getenv('SEDZIA_ROWNOLEGLE', '8'))
 SEDZIA_BUFOR_MAX = int(os.getenv('SEDZIA_BUFOR_MAX', '40'))
+SEDZIA_BUFOR_CZAS = float(os.getenv('SEDZIA_BUFOR_CZAS', '1.5'))
 EGZEKUTOR_SEDZIEGO = ThreadPoolExecutor(max_workers=SEDZIA_ROWNOLEGLE,
                                         thread_name_prefix='sedzia')
 SEDZIA_ON = os.getenv('SEDZIA_ON', 'true').lower() in ('1', 'true', 'yes')
@@ -385,6 +387,11 @@ def sekcja_z_bramkami(zapytanie_ret: str, query_emb, strona: str, query: str, hi
     licznik_tokenow = 0
     przepuszczone = werdykt is None
     optymistycznie = False
+    bufor_od = None
+    limit_koncowy = SEDZIA_CZEKANIE_KONCOWE
+
+    def zostalo_bufora():
+        return max(0.0, bufor_od + SEDZIA_BUFOR_CZAS - time.monotonic())
 
     def werdykt_sedziego(czekaj: bool, limit: float = SEDZIA_CZEKANIE):
         if not czekaj and not werdykt.done():
@@ -432,10 +439,15 @@ def sekcja_z_bramkami(zapytanie_ret: str, query_emb, strona: str, query: str, hi
                     optymistycznie = False
                 yield ev
                 continue
+            if bufor_od is None:
+                bufor_od = time.monotonic()
             bufor.append(ev)
             decyzja = werdykt_sedziego(czekaj=False)
             if decyzja is None:
-                if len(bufor) >= SEDZIA_BUFOR_MAX:
+                pelny = len(bufor) >= SEDZIA_BUFOR_MAX
+                if pelny or zostalo_bufora() == 0:
+                    if not pelny:
+                        limit_koncowy = SEDZIA_CZEKANIE
                     optymistycznie = True
                     przepuszczone = True
                     for zbuforowany in bufor:
@@ -454,6 +466,15 @@ def sekcja_z_bramkami(zapytanie_ret: str, query_emb, strona: str, query: str, hi
         elif ev['typ'] == 'koniec':
             odpowiedz = ev['dane']
 
+    if not przepuszczone and bufor:
+        wait([werdykt], timeout=zostalo_bufora())
+        if not werdykt.done():
+            optymistycznie = True
+            przepuszczone = True
+            limit_koncowy = SEDZIA_CZEKANIE
+            yield from bufor
+            bufor.clear()
+
     if not przepuszczone:
         werdykt_pozytywny = werdykt_sedziego(czekaj=True)
         if not werdykt_pozytywny:
@@ -463,7 +484,7 @@ def sekcja_z_bramkami(zapytanie_ret: str, query_emb, strona: str, query: str, hi
         for zbuforowany in bufor:
             yield zbuforowany
     elif optymistycznie:
-        werdykt_pozytywny = werdykt_sedziego(czekaj=True, limit=SEDZIA_CZEKANIE_KONCOWE)
+        werdykt_pozytywny = werdykt_sedziego(czekaj=True, limit=limit_koncowy)
         if not werdykt_pozytywny:
             yield odmowa_sedziego(przerwano=False, tokeny_wyslane=licznik_tokenow)
             return
