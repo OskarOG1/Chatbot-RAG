@@ -49,7 +49,7 @@ def kandydaci_rrf(query, query_emb, agent, k_surowe, lang='pl'):
 
     chunki = wczytaj_chunki(agent, lang)
     r_faiss = ranking_faiss(query_emb, agent, chunki, lang)
-    r_bm25 = ranking_bm25(query, agent, lang)
+    r_bm25 = ranking_bm25(query, agent, lang, chunki)
     punkty = rrf([r_faiss, r_bm25])
     posortowane = sorted(punkty, key=punkty.get, reverse=True)
 
@@ -189,8 +189,11 @@ def wczytaj_chunki(agent:str, lang:str='pl') -> list[dict]:
 def ranking_faiss(query_emb, agent:str, chunki: list[dict], lang:str='pl') -> list[int]:
 
   index = get_faiss(agent, lang)
-  assert index.ntotal == len(chunki), \
-      f'niezgodnosc indeksu {agent}{LANG[lang]["suffix"]}: index.ntotal={index.ntotal} != len(chunki)={len(chunki)}'
+  if index.ntotal != len(chunki):
+      raise ValueError(
+          f'niezgodnosc indeksu {agent}{LANG[lang]["suffix"]}: '
+          f'index.ntotal={index.ntotal} != len(chunki)={len(chunki)}'
+      )
   _, idx = index.search(query_emb, len(chunki))
 
   return [i for i in idx[0] if i != -1]
@@ -218,9 +221,15 @@ def normalizacja(tekst:str) -> str:
     tekst = ''.join(c for c in tekst if not unicodedata.combining(c))
     return tekst.lower()
 
-def ranking_bm25(query:str, agent:str, lang:str='pl') -> list[int]:
-
+def ranking_bm25(query: str, agent: str, lang: str = 'pl', chunki: list[dict] | None = None) -> list[int]:
     bm25 = get_bm25(agent, lang)
+    if chunki is None:
+        chunki = wczytaj_chunki(agent, lang)
+    if bm25.corpus_size != len(chunki):
+        raise ValueError(
+            f'niezgodnosc indeksu bm25 {agent}{LANG[lang]["suffix"]}: '
+            f'bm25.corpus_size={bm25.corpus_size} != len(chunki)={len(chunki)}'
+        )
     wyniki = bm25.get_scores(tokenizacja(query, lang))
 
     return list(np.argsort(wyniki)[::-1])
