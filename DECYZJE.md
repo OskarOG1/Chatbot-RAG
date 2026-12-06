@@ -286,6 +286,16 @@ To 2037 ms zdjęte z ówczesnej mediany 5860 ms, czyli 35 procent czasu odpowied
 
 **Wynik.** Praca w toku, na osobnej gałęzi, 305 testów zielonych. Znane ograniczenie, zmierzone wcześniej: gdy zadanie sędziego już ruszyło, anulowanie nie zwalnia slotu serwera modelu (1815 ms wobec podłogi 35 ms), bo `Future.cancel()` nie przerywa pracy, która się zaczęła.
 
+### 27. Audyt i twardnienie produkcji: zamknięte przełączniki API, czysty BM25, próg −4.0, serwer bez roota
+
+**Problem.** Audyt kodu i serwera znalazł luki, przez które klient publicznego `/chat` mógł zmieniać zachowanie systemu. Pola `sedzia`, `ogolna`, `bielik_model`, `przepisz` i `bez_korekty` w `ChatRequest` pozwalały wyłączyć sędziego kontekstu, wymusić wyłączoną warstwę ogólną albo wybrać płatny model. `sprawdz_historie` sprawdzała tylko tury `user`, więc spreparowana tura asystenta przenosiła injekcję do promptu. Nieautoryzowane `/admin/oceny` oddawało `id_zapytania` i `cechy`, co otwierało drogę do przejęcia cudzego zgłoszenia eskalacji, a mail potwierdzający odsyłał klientowi surową treść `{tresc}`, więc domena nadawcy mogła nieść dowolny tekst phishingowy. Osobno: `tokenizacja()` w BM25 miała dwa błędy, a próg rerankera −2.75 pochodził z kalibracji przy K=6 i oknie 192, choć produkcja działa na K=18, oknie 128 i int8. Serwer przyjmował logowanie na root i hasłem, a skrypt pobierania kopii miał zaszyty adres `root@`.
+
+**Rozwiązanie.** Przełączniki wewnętrzne zdjęte z publicznego modelu. `sprawdz_historie` obejmuje tury `assistant` i całą kategorię Unicode `Cf`, `MAX_WPISOW_HISTORII` = 6, `/admin/oceny` bez tokenu ukrywa `id_zapytania` i `cechy`, potwierdzenie do klienta idzie bez surowej treści. Cache odpowiedzi nie zapisuje wyników z niepustym `bramki_pominiete` i oddaje `deepcopy`, `przepisz_zapytanie` przy błędzie modelu wraca do oryginalnego pytania, `napisz_email` przekazuje `model=EMAIL_MODEL`, a `ranking_faiss` i `ranking_bm25` rzucają `ValueError` przy niezgodnym rozmiarze indeksu. `tokenizacja()` zdejmuje interpunkcję przed lematyzacją i liczy trigramy po zdjęciu polskich znaków, cztery indeksy `.bm25` przebudowane atomowo lokalnie i na serwerze. Próg PL zmierzony na pełnej siatce dla faktycznej konfiguracji produkcji i przestawiony z −2.75 na −4.0. Front: podzbiór `latin-ext` w fontach, obsługa odpowiedzi HTTP innych niż 200 zamiast cichego zawieszenia SSE, przycinanie historii do 6 wiadomości. Serwer: wyłączone `PermitRootLogin` i `PasswordAuthentication`, konto administracyjne z `sudo` i grupą `docker`, konto `ragbackup` z odczytem wyłącznie `/opt/backup/rag` (2750), `pobierz-backup.ps1` czyta adres serwera z `BACKUP_SERWER`.
+
+**Wynik.** Testy bezpieczeństwa 13/13, fałszywe blokady 0/70 na golden. BM25 bez przeliczania embeddingów: hit@5 GOLDEN 0,960 → 0,980, GOLDEN_LITEROWKI 0,920 → 0,960, golden sprzedaży bez zmian 1,000, po przebudowie 0 błędnych tokenów. Próg −4.0: golden 70/70 (wcześniej 69/70), bezpieczeństwo 6/7 (5/5 z trafionym artykułem, wcześniej 5/7), literówki po `spell.correct` 50/50 (wcześniej 48/50), pytania spoza tematu odrzucone bez wywołania modelu 14/19 (stara kalibracja K=6: 12/19). Kopie zapasowe działają bez uprawnień administracyjnych: 16 nowych archiwów pobranych, 37 lokalnie. Całość wdrożona jako PR 118, scalony do main (1f59c85), CI zielone w 1 min 11 s, wszystkie kontenery `healthy`. Logi: `Pomiary/POMIAR_PROG_GLOBALNY_K18.md`, `outputs/wynik_bm25_tokenizacja.json`, `outputs/wynik_audyt_bezpieczenstwo.json`.
+
+**Otwarte.** Konto `ragbackup` współdzieli klucz publiczny z kontem administracyjnym i powinno dostać własny klucz SSH. Test `tests/test_wektory_pozycyjnie.py` oblewa na chunku 226 w nietkniętym `RAG/embeddings.npy` (kosinus 0,9380 przy progu 0,97), błąd zastany sprzed tego cyklu, do przeliczenia.
+
 ---
 
 ## Wersja dwujęzyczna (PL/EN)
@@ -347,6 +357,10 @@ Przy `PROG_POKRYCIA=0,35`: 1/50 fałszywa odmowa („Is Allegro Pay safe": krót
 
 **Przepisywanie pytania przez model.** Zaimplementowane, domyślnie wyłączone. Sklejenie ostatniej tury załatwia większość przypadków bez kosztu kolejnego wywołania.
 
+**Zaostrzenie bramki `model_nie_wie`.** Skan 2568 wierszy logu produkcyjnego (1267 odpowiedzi) znalazł jeden przypadek pasujący do wzorca, który zaostrzona bramka miałaby łapać, i była to pomocna odpowiedź z oceną `gora`. Zmiana dodałaby fałszywe odmowy bez żadnego zysku, więc bramka w `src/pipeline.py` została bez zmian.
+
+**Nadinżynieria z audytu.** Świadomie odłożone: migracja logów do SQLite, katalogi wydań z dowiązaniem symbolicznym, zmiana sprawdzonego okna rerankera 128, ponowne cięcie HTML bez pomiaru oraz twardnienie `X-Forwarded-For` za Caddy. Żadna z tych zmian nie zamykała potwierdzonej luki ani nie miała zmierzonego zysku.
+
 ---
 
 ## Załącznik: historia kalibracji progów
@@ -359,7 +373,11 @@ Progi są sprzężone ze stackiem. Każda zmiana rerankera, modelu albo promptu 
 
 **Po usunięciu podziału na sekcje i rozszerzeniu zestawów** (30→61 trafnych, 18→29 spoza tematu): próg rerankera −3.2 → −4.3, pokrycie 0.40 → 0.20.
 
-**Po przyspieszeniu rerankera** (sekcja 23): próg rerankera −4.3 → −5.7, pokrycie bez zmian. Tytuł doklejony do fragmentu przesuwa całą skalę wyników rerankera w dół, więc stary próg odrzucałby pytania, na które system dziś odpowiada. Stan obecny: PL −5.7 / 0.20, EN −3.6 / 0.35.
+**Po przyspieszeniu rerankera** (sekcja 23): próg rerankera −4.3 → −5.7, pokrycie bez zmian. Tytuł doklejony do fragmentu przesuwa całą skalę wyników rerankera w dół, więc stary próg odrzucałby pytania, na które system dziś odpowiada.
+
+**Po scaleniu sekcji, kwantyzacji i zmianach liczby kandydatów** próg przechodził kolejno przez −1.5 (scalenie sekcji), −2.75 (rodzina pytań o przejęcie konta), −2.0, −2.5 (reranker int8) i −2.75 (K=18 na zestawie realnym).
+
+**Rekalibracja na torze produkcyjnym** (sekcja 27: K=18, okno 128, int8, czysty BM25): −2.75 → −4.0. Stan obecny: PL −4.0 / 0.20, EN −3.6 / 0.35.
 
 Nowe pytania spoza tematu są głównie graniczne (prowizja sprzedawcy, infolinia, notowania giełdowe). Stary zestaw był zdominowany oczywistymi przypadkami (matematyka, przepisy, kod), które ucina już sam próg. Zawyżał wrażenie odporności systemu.
 

@@ -102,6 +102,8 @@ flowchart TD
 
 **Próg zależy od `K_SUROWE_SEKCJI` i okna rerankera.** W `src/lang_config.py` próg dla polskiego wynosi −4.0 (`Pomiary/POMIAR_PROG_GLOBALNY_K18.md`, pomiar dla `K_SUROWE_SEKCJI=18`, `RERANKER_MAX_LEN=128`, `RERANKER_INT8=true` oraz znormalizowanej tokenizacji BM25). Przy −4.0 przechodzi 70/70 pytań golden, 6/7 pytań o przejęcie konta (5/5 z trafionym artykułem), 50/50 pytań z literówkami po `spell.correct` i odpada za darmo 14/19 pytań spoza tematu (przy wcześniejszym −2.75 z kalibracji K=6 spadały 4 trafne pytania: do 69/70 golden, 5/7 bezpieczeństwa i 48/50 literówek).
 
+**Czysta tokenizacja BM25.** `tokenizacja()` w `src/rankings.py` miała dwa błędy: interpunkcja przyklejona do słowa psuła lematyzację, a trigramy liczone były przed zdjęciem polskich znaków. Po poprawce cztery indeksy `.bm25` przebudowano atomowo lokalnie i na serwerze (0 błędnych tokenów), bez przeliczania embeddingów. Na ścieżce hybrydowej z rerankerem (K=18, okno 128, int8, `Pomiary/measure_bm25_tokenizacja.py`) hit@5 na GOLDEN wzrosło z 0.960 do 0.980, na GOLDEN_LITEROWKI z 0.920 do 0.960, a golden sprzedaży zostało na 1.000.
+
 **Rozstrzyganie sekcji.** Pojedyncze wyszukiwanie hybrydowe (`strony.agenci_wszystkich_stron()`) idzie po obu sekcjach naraz, reranker ocenia kandydatów w oknie 128 tokenów, a `strony.rozstrzygnij` wybiera stronę dopiero po rerankingu, wymagając przewagi 0.5 punktu. Poniżej tej przewagi użytkownik zostaje w swojej zakładce. Kalibracja na dwóch ramionach naraz, bo blokada przerzutów podnosi jedno ramię i zeruje drugie. Gdy etap 1 odpadnie na bramce sędziego, pokrycia lub „model nie wie", etap 2 ponawia bramki i generację na drugiej sekcji z już pobranych wyników. Opcjonalny etap 3 (`OGOLNA_ON`, w demo `.env` wyłączony) uruchamia się dopiero po odmowie RAG.
 
 **Aliasy retrievalowe.** Chunki wybranych artykułów dostają dopisane słownictwo sytuacyjne (`src/aliasy.py`), doklejane wyłącznie do tekstu idącego do BM25, embeddingu i pary rerankera, nigdy do promptu ani do wyświetlanej treści. Artykuł o odzyskaniu dostępu do konta nie używa ani razu słów „włamał", „przejął", „nieautoryzowany", przez co pięć z siedmiu sformułowań ofiary w ogóle nie wchodziło do szóstki kandydatów. Po aliasie mediana top1 tej rodziny poszła z −1.709 na 0.591, a kolumny OOD w kalibracji progu nie drgnęły.
@@ -146,7 +148,7 @@ Uzasadnienia z liczbami, razem z wariantami odrzuconymi, są w [DECYZJE.md](DECY
 
 **Manipulacja promptem.** Filtry wejścia w `src/guards.py` łączą 95 wzorców injekcji, 3 wzorce fałszywych adresów oraz analizę form morfologicznych czasowników w Morfeusz2 (`rozkaz_po_znaczniku`), działającą na znormalizowanych wariantach zapytania (po usunięciu znaków formatujących Unicode kategorii `Cf`, odwróceniu homoglyfów cyrylicy, leetspeaku, sklejeniu rozstrzelonych znaków i korekcie typoglikemii). Funkcja `sprawdz_historie` weryfikuje zarówno tury `user`, jak i `assistant`. Realną obroną pozostaje oparcie odpowiedzi na kontekście i bramka pokrycia. Filtr wzorców to jedna warstwa, nie całość.
 
-**Zamknięte parametry publicznego `/chat` i limit historii.** Publiczny model `ChatRequest` nie udostępnia przełączników wewnętrznych (`bielik_model`, `sedzia`, `ogolna`, `przepisz`, `bez_korekty`), więc klient nie może wyłączyć sędziego ani wymusić warstwy ogólnej. Okno historii zapytania ograniczone jest do `MAX_WPISOW_HISTORII` = 6 wiadomości (3 tury, spójnie z przycinaniem po stronie frontendu).
+**Zamknięte parametry publicznego `/chat` i limit historii.** Publiczny model `ChatRequest` nie udostępnia przełączników wewnętrznych (`bielik_model`, `sedzia`, `ogolna`, `przepisz`, `bez_korekty`), więc klient nie może wyłączyć sędziego, wymusić warstwy ogólnej ani wybrać płatnego modelu. Okno historii zapytania ograniczone jest do `MAX_WPISOW_HISTORII` = 6 wiadomości (3 tury, spójnie z przycinaniem po stronie frontendu). Zestaw testów bezpieczeństwa z audytu: 13/13 zdanych, 0/70 fałszywych blokad na pytaniach golden (`Pomiary/measure_audyt_bezpieczenstwo.py`).
 
 **Logi bez danych osobowych.** `trudne.jsonl` dostaje wyłącznie nierozpoznane pojedyncze słowa, nigdy całe pytanie. Log analityczny zapisuje treść pytania dopiero po redakcji: maile, telefony, numery zamówień i adresy URL idą do `[ukryte]`.
 
@@ -155,6 +157,8 @@ Uzasadnienia z liczbami, razem z wariantami odrzuconymi, są w [DECYZJE.md](DECY
 **Awarie nie blokują odpowiedzi, ale zostawiają ślad.** Gdy sędzia albo dane IDF są niedostępne, bramka jest pomijana, a zapytanie odnotowane w logu jako `bramki_pominiete`. Wyniki z niepustą listą `bramki_pominiete` nie trafiają do cache odpowiedzi, a `cache_pobierz` zwraca kopię wpisu. Gdy w oknie 50 zapytań ponad 20 procent ma pominiętą bramkę, serwer krzyczy na stderr. Model główny ma automatyczny fallback na zapasowy, a błąd w `przepisz_zapytanie` wraca bezpiecznie do oryginalnego pytania.
 
 **Panel bez tokenu jest zamknięty, ale zbieranie działa.** Bez `ADMIN_TOKEN` kolejka zgłoszeń i reset statystyk odpowiadają kodem 503, a same zgłoszenia od użytkowników zapisują się dalej. Bez poprawnego nagłówka `x-admin-token` endpoint `/admin/oceny` ukrywa pola `pytanie`, `odpowiedz`, `id_zapytania` i `cechy`, a `/admin/statystyki` zwraca pustą listę `top_pytania`. Reset jest jedyną operacją nieodwracalną, wymaga nagłówka `x-admin-token` i archiwizuje log zamiast go kasować.
+
+**Serwer i kopie zapasowe.** Na VPS wyłączone są `PermitRootLogin` i `PasswordAuthentication`, więc serwer nie przyjmuje logowania na root ani haseł. Administracja idzie przez osobne konto z `sudo` i grupą `docker`. Kopie zapasowe pobiera ograniczone konto `ragbackup`, które czyta wyłącznie `/opt/backup/rag` (uprawnienia 2750) i nie ma dostępu do `docker/.env`. Skrypt `docker/pobierz-backup.ps1` nie ma zaszytego adresu serwera, czyta go ze zmiennej `BACKUP_SERWER`.
 
 ---
 
@@ -166,7 +170,7 @@ Strumień SSE ma pięć typów zdarzeń: `krok` (co system właśnie robi), `tok
 
 Każda tura zapisuje do logu analitycznego cechy decyzji: `rerank_top1`, liczbę chunków, `zrodlo_top1`, werdykt sędziego, wartość pokrycia, numer etapu drabiny, wybraną stronę, powód odmowy z listy `prog_rerank`, `sedzia`, `pokrycie`, `model_nie_wie`, `jawna_odmowa`, `brak_generacji`, oraz latencję i koszt tokenów. Panel liczy z tego rozkłady, kwantyle latencji i szeregi dzienne.
 
-Frontend: **Next.js 16 / React 19** (`frontend-next/`, ok. 8.0 tys. linii TSX i TS). Czat ze streamingiem, klikalne cytaty, panel edycji maila z porzuceniem szkicu, 15-sekundowym oknem na cofnięcie wysyłki i korektą po wysłaniu, oraz panel analityczny pod `/admin` z wykresami Recharts. Przeglądarka nie rozmawia z FastAPI bezpośrednio, wszystko idzie przez Route Handlery, więc jeden origin i zero CORS. Route Handler `/api/chat` zwraca JSON 502 przy niedostępnym backendzie i zachowuje rzeczywisty kod oraz `content-type` przy błędach, a klient czatu sprawdza `res.ok` przed odczytem strumienia SSE i przycina wysyłaną historię do 6 ostatnich wiadomości.
+Frontend: **Next.js 16 / React 19** (`frontend-next/`, ok. 8.0 tys. linii TSX i TS). Czat ze streamingiem, klikalne cytaty, panel edycji maila z porzuceniem szkicu, 15-sekundowym oknem na cofnięcie wysyłki i korektą po wysłaniu, oraz panel analityczny pod `/admin` z wykresami Recharts. Przeglądarka nie rozmawia z FastAPI bezpośrednio, wszystko idzie przez Route Handlery, więc jeden origin i zero CORS. Route Handler `/api/chat` zwraca JSON 502 przy niedostępnym backendzie i zachowuje rzeczywisty kod oraz `content-type` przy błędach, a klient czatu sprawdza `res.ok` przed odczytem strumienia SSE i przycina wysyłaną historię do 6 ostatnich wiadomości. Fonty w `layout.tsx` ładują podzbiór `latin-ext`, więc polskie znaki nie spadają na font zastępczy.
 
 **Cytaty.** Prompt każe wstawiać odnośniki `[n]` i zabrania gołych adresów URL. Kod wycina linki z tekstu i mapuje `[n]` na źródło. Cytaty służą wyłącznie do wyświetlania, do odmowy używane jest pokrycie, nie obecność `[n]`.
 
@@ -199,7 +203,7 @@ Pierwsze domknięcie pętli na żywym zgłoszeniu: dociągnięcie brakującego a
 ```
 src/            backend: pipeline, bramki, retrieval, agenci, API, pętla uczenia
 frontend-next/  frontend Next.js, czat i panel analityczny
-tests/          685 testy jednostkowe, bez wywołań modelu
+tests/          686 testów jednostkowych, bez wywołań modelu
 docker/         compose, Dockerfile API, Caddy, skrypty kopii zapasowych
 RAG/            korpus w gicie (chunks*.json, docs*/*.md, zestaw_regresji.json); indeksy i logi poza gitem
 Pomiary/        skrypty pomiarowe i raporty (measure_*.py i outputs/ poza gitem)

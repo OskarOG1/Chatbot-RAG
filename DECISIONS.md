@@ -275,6 +275,16 @@ That is 2037 ms taken off the then median of 5860 ms, or 35 percent of the respo
 
 **Result.** Work in progress, on a separate branch, 305 tests green. A known limitation, measured earlier: once the judge task has started, cancelling does not free the model server slot (1815 ms against a floor of 35 ms), because `Future.cancel()` does not interrupt work already under way.
 
+### 27. Production audit and hardening: closed API switches, clean BM25, a −4.0 threshold, a server without root
+
+**Problem.** An audit of the code and the server found gaps through which a client of the public `/chat` could change how the system behaves. The `sedzia`, `ogolna`, `bielik_model`, `przepisz` and `bez_korekty` fields of `ChatRequest` let it switch the context judge off, force the disabled general layer or pick a paid model. `sprawdz_historie` checked only `user` turns, so a crafted assistant turn carried an injection into the prompt. The unauthorized `/admin/oceny` returned `id_zapytania` and `cechy`, which opened a path to taking over someone else's escalation ticket, and the confirmation mail echoed the raw `{tresc}` back to the customer, so the sender domain could carry any phishing text. Separately: BM25 `tokenizacja()` had two bugs, and the −2.75 reranker threshold came from a calibration at K=6 and a 192 window, while production runs at K=18, a 128 window and int8. The server accepted root and password logins, and the backup download script had a hardcoded `root@` address.
+
+**Solution.** The internal switches were removed from the public model. `sprawdz_historie` covers `assistant` turns and the whole Unicode `Cf` category, `MAX_WPISOW_HISTORII` = 6, `/admin/oceny` without a token hides `id_zapytania` and `cechy`, and the customer confirmation goes out without the raw body. The answer cache does not store results with a non empty `bramki_pominiete` and returns a `deepcopy`, `przepisz_zapytanie` falls back to the original question on a model error, `napisz_email` passes `model=EMAIL_MODEL`, and `ranking_faiss` and `ranking_bm25` raise `ValueError` on an index size mismatch. `tokenizacja()` strips punctuation before lemmatization and computes trigrams after Polish diacritics are stripped, and the four `.bm25` indexes were rebuilt atomically, locally and on the server. The PL threshold was measured over a full grid for the actual production configuration and moved from −2.75 to −4.0. Frontend: the `latin-ext` font subset, handling of HTTP responses other than 200 instead of a silent SSE hang, history trimmed to 6 messages. Server: `PermitRootLogin` and `PasswordAuthentication` switched off, an admin account with `sudo` and the `docker` group, a `ragbackup` account that can read only `/opt/backup/rag` (2750), and `pobierz-backup.ps1` reads the server address from `BACKUP_SERWER`.
+
+**Result.** Security tests 13/13, false blocks 0/70 on golden. BM25 with no embedding recomputation: GOLDEN hit@5 0.960 → 0.980, GOLDEN_LITEROWKI 0.920 → 0.960, the seller golden set unchanged at 1.000, 0 bad tokens after the rebuild. The −4.0 threshold: golden 70/70 (69/70 before), security 6/7 (5/5 of those that found the article, 5/7 before), typos after `spell.correct` 50/50 (48/50 before), off-topic questions rejected without a model call 14/19 (the old K=6 calibration: 12/19). Backups work without admin rights: 16 new archives pulled, 37 held locally. Everything shipped as PR 118, merged to main (1f59c85), CI green in 1 min 11 s, all containers `healthy`. Logs: `Pomiary/POMIAR_PROG_GLOBALNY_K18.md`, `outputs/wynik_bm25_tokenizacja.json`, `outputs/wynik_audyt_bezpieczenstwo.json`.
+
+**Open.** The `ragbackup` account shares its public key with the admin account and should get an SSH key of its own. `tests/test_wektory_pozycyjnie.py` fails on chunk 226 in the untouched `RAG/embeddings.npy` (cosine 0.9380 against a 0.97 threshold), a bug inherited from before this cycle, to be recomputed.
+
 ---
 
 ## Bilingual version (PL/EN)
@@ -332,6 +342,10 @@ At `COVERAGE_THRESHOLD=0.35`: 1/50 false refusal ("Is Allegro Pay safe": a short
 
 **Query rewriting by the model.** Implemented, disabled by default. Concatenating the last turn handles most cases without the cost of another call.
 
+**Tightening the `model_nie_wie` gate.** A scan of 2568 production log lines (1267 answers) found a single case matching the pattern the tightened gate would catch, and it was a helpful answer rated `gora`. The change would have added false refusals for no gain, so the gate in `src/pipeline.py` stayed as it was.
+
+**Overengineering from the audit.** Deliberately set aside: moving the logs to SQLite, release directories behind a symlink, changing the proven 128 reranker window, rechunking the HTML without a measurement, and hardening `X-Forwarded-For` behind Caddy. None of these closed a confirmed gap or had a measured gain.
+
 ---
 
 ## Appendix: threshold calibration history
@@ -342,7 +356,13 @@ The thresholds are coupled to the stack. Every change of reranker, model or prom
 
 **After swapping the reranker and moving to the 11B model** the thresholds stopped working. The new prompt (grounding separated from persona) raised coverage on both sides. The distributions began to overlap. Reranker threshold −2.0 → −3.2, coverage 0.10 → 0.40.
 
-**After removing the section split and expanding the test sets** (30→61 in-domain, 18→29 off-topic): reranker threshold −3.2 → −4.3, coverage 0.40 → 0.20. Current state.
+**After removing the section split and expanding the test sets** (30→61 in-domain, 18→29 off-topic): reranker threshold −3.2 → −4.3, coverage 0.40 → 0.20.
+
+**After speeding up the reranker** (section 25): reranker threshold −4.3 → −5.7, coverage unchanged. The title glued to the chunk shifts the whole reranker score scale down, so the old threshold would reject questions the system answers today.
+
+**After merging the sections, quantization and changes to the candidate count** the threshold went through −1.5 (section merge), −2.75 (the account takeover question family), −2.0, −2.5 (int8 reranker) and −2.75 (K=18 on the real question set).
+
+**Recalibration on the production path** (section 27: K=18, 128 window, int8, clean BM25): −2.75 → −4.0. Current state: PL −4.0 / 0.20, EN −3.6 / 0.35.
 
 The new off-topic questions are mostly borderline (seller commission, helpline, stock quotes). The old set was dominated by obvious cases (maths, recipes, code), which the threshold cuts on its own. It inflated the impression of the system's robustness.
 
