@@ -2,13 +2,13 @@
 
 [![CI](https://github.com/OskarOG1/Chatbot-RAG/actions/workflows/ci.yml/badge.svg)](https://github.com/OskarOG1/Chatbot-RAG/actions/workflows/ci.yml)
 
-Chatbot, który na pytania o Allegro odpowiada **tylko na podstawie dostarczonych artykułów**, nigdy z ogólnej wiedzy modelu. Każda taka odpowiedź ma odnośniki do źródeł. Gdy odpowiedzi nie ma w bazie, system odmawia zamiast zmyślać. Pytanie spoza domeny Allegro może dostać krótką odpowiedź ogólną bez źródeł, obwarowaną własnym zestawem bramek (trzeci szczebel na diagramie niżej).
+Chatbot, który na pytania o Allegro odpowiada **tylko na podstawie dostarczonych artykułów**, nigdy z ogólnej wiedzy modelu. Każda taka odpowiedź ma odnośniki do źródeł. Gdy odpowiedzi nie ma w bazie, system odmawia zamiast zmyślać. Pytanie spoza domeny Allegro może dostać krótką odpowiedź ogólną bez źródeł, obwarowaną własnym zestawem bramek (trzeci szczebel na diagramie niżej, domyślnie wyłączony w konfiguracji demo przez `OGOLNA_ON=false`).
 
 **Demo: [ogflow.pl](https://ogflow.pl)**
 
 Baza testowa: 668 artykułów Allegro Pomoc, dwie sekcje (kupujący, sprzedający) w dwóch językach. Projekt edukacyjny, niezwiązany z Allegro.
 
-Cały łańcuch napisany bez frameworka RAG. Zależności produkcyjne to `sentence-transformers`, `faiss-cpu`, `rank-bm25`, `simplemma`, `wordfreq`, `httpx`, `numpy`, `fastapi`, `uvicorn`. Retrieval, fuzja rankingów, bramki odmowy, orkiestracja i strumieniowanie są własne.
+Cały łańcuch napisany bez frameworka RAG. Zależności produkcyjne to `sentence-transformers`, `faiss-cpu`, `rank-bm25`, `simplemma`, `morfeusz2`, `wordfreq`, `httpx`, `numpy`, `fastapi`, `uvicorn`. Retrieval, fuzja rankingów, bramki odmowy, orkiestracja i strumieniowanie są własne.
 
 > Pełny zapis pracy, czyli każda decyzja z pomiarem i każda hipoteza odrzucona liczbami, jest w osobnym pliku: **[DECYZJE.md](DECYZJE.md)**. Ten README opisuje sam system i jego liczby.
 
@@ -18,7 +18,7 @@ Cały łańcuch napisany bez frameworka RAG. Zależności produkcyjne to `senten
 
 | Co mierzone | Wynik |
 |---|---|
-| Baza wiedzy | 668 artykułów, 3563 fragmenty: PL 354 art./2121 frag., EN 314 art./1442 frag. |
+| Baza wiedzy | 668 artykułów, 3828 fragmentów: PL 354 art. (2386 frag.: 888 kupujący, 1498 sprzedający), EN 314 art. (1442 frag.: 641 kupujący, 801 sprzedający) |
 | Trafność wyszukiwania, top 5 | kupujący PL **0.700** · sprzedaż PL **0.950** · kupujący EN **0.760** · sprzedaż EN **1.000** |
 | Retrieval po aliasach (77 pytań PL ze znanym źródłem) | do generacji **76/77** · źródło wśród linków **62/77** · źródło na 1. miejscu **49/77** · trafienie sekcji **70/77** |
 | Odpowiedź bez odmowy, pełny pipeline (GOLDEN, kupujący PL, 50 pytań) | **49/50** |
@@ -26,7 +26,7 @@ Cały łańcuch napisany bez frameworka RAG. Zależności produkcyjne to `senten
 | Odpowiedź bez odmowy, pełny pipeline (50 realnych pytań z forum Allegro, bez znanego źródła) | **40/50** |
 | Fałszywe odmowy na bramce pokrycia | PL 0/29 · EN 1/50 |
 | Pytania nie na temat złapane, pełny łańcuch | PL **25/26** (próg rerankera 17, sędzia 8) |
-| Testy jednostkowe | **590/590** zielonych, CI na każdym pushu i PR |
+| Testy jednostkowe | **686** testów jednostkowych, CI na każdym pushu i PR |
 | Model odpowiadający | `MODEL` i `MODEL_EN` w `.env`, domyślnie apertus 8B; prefiks dostawcy przełącza wywołanie na OpenRouter |
 
 **Skąd te liczby.** Wiersz „trafność wyszukiwania" to pomiar z 2026-08-26 na ścieżce, która faktycznie obsługuje ruch: korekta literówek, embedding, BM25 i FAISS z RRF po obu sekcjach naraz, reranker, rozstrzygnięcie strony przez `strony.rozstrzygnij`. Zestawy: kupujący PL i EN po 50 pytań, sprzedaż PL 20, sprzedaż EN 19, wszystkie ze znanym źródłem (`Pomiary/dane_measure.json` oraz `RAG/golden_*.json`). Wcześniejsze wartości w tym wierszu (kupujący PL 0.840) pochodziły z innej konfiguracji: jedna sekcja zamiast dwóch i `k_surowe` 20 zamiast 6, więc nie są porównywalne i nie oznaczają regresji.
@@ -49,36 +49,35 @@ Cały łańcuch napisany bez frameworka RAG. Zależności produkcyjne to `senten
 
 ```mermaid
 flowchart TD
-    Q["Pytanie użytkownika"] --> F["Filtry wejścia:<br/>puste / za krótkie / za długie / obcy alfabet / injection"]
-    F --> K["Korektor literówek<br/>Damerau-Levenshtein + próg częstości słowa"]
+    Q["Pytanie użytkownika"] --> F["Filtry wejścia:<br/>puste / za krótkie / za długie / obcy alfabet / injection / historia"]
+    F --> K["Korektor literówek<br/>Damerau i Levenshtein + próg częstości słowa"]
     K --> E["Embedding mmlw<br/>prefiks 'zapytanie: '"]
-    E --> S["Szukaj: pula sekcji wybranej przez użytkownika<br/>(przełącznik kupujący/sprzedający w UI, domyślnie kupujący)"]
-    S --> H["Wyszukiwanie hybrydowe<br/>BM25 (lematyzacja, trigramy) + FAISS, RRF → 12 kandydatów"]
-    H --> RR["Reranker: cross-encoder na parach pytanie/(tytuł + fragment)<br/>okno 192 tokenów → top 5"]
+    E --> H["Pojedyncze wyszukiwanie hybrydowe po obu sekcjach<br/>(strony.agenci_wszystkich_stron: BM25 + FAISS, RRF → 18 kandydatów na sekcję)"]
+    H --> RR["Reranker: cross-encoder na parach pytanie/(tytuł + fragment)<br/>okno 128 tokenów → strony.rozstrzygnij (przewaga 0.5, top 8 + przytnij_kontekst)"]
     RR --> G1{"Bramka 1<br/>wynik rerankera poniżej progu?"}
-    G1 -- tak --> D1["Odmowa etapu 1"]
+    G1 -- tak --> D1["Odmowa etapu 1 (prog_rerank)"]
     G1 -- nie --> G2{"Bramka 2<br/>sędzia LLM: kontekst i pytanie o tym samym temacie?"}
-    G2 -- NIE --> D2["Odmowa etapu 1"]
+    G2 -- NIE --> D2["Odmowa etapu 1 (sedzia)"]
     G2 -- TAK --> GEN["Generacja: model odpowiadający<br/>system prompt + historia rozmowy + kontekst"]
     GEN --> C["Mapowanie cytatów [n] → źródło, czyszczenie linków"]
     C --> G3{"Bramka 3<br/>pokrycie poniżej progu, model pisze że nie wie<br/>albo odmawia w pierwszych 160 znakach?"}
-    G3 -- tak --> D3["Odmowa etapu 1"]
+    G3 -- tak --> D3["Odmowa etapu 1 (pokrycie / odmowa)"]
     G3 -- nie --> A1["Odpowiedź + Źródła"]
-    D1 --> S2["Etap 2: ten sam łańcuch na drugiej sekcji"]
-    D2 --> S2
+    D2 --> S2["Etap 2: ten sam łańcuch na drugiej sekcji<br/>(z wyników wspólnego wyszukiwania)"]
     D3 --> S2
+    D1 --> G4{"Bramka 4 (gdy OGOLNA_ON=true)<br/>pytanie o Allegro, temat zablokowany<br/>albo odmowa padła blisko bazy?"}
     S2 -- trafiło --> A2["Odpowiedź + Źródła + nota o zamianie sekcji"]
-    S2 -- "znów odmowa" --> G4{"Bramka 4<br/>pytanie o Allegro, temat zablokowany<br/>albo odmowa padła blisko bazy?"}
+    S2 -- "znów odmowa" --> G4
     G4 -- tak --> D4["Odmowa, powód z etapu 1"]
-    G4 -- nie --> OG["Etap 3, warstwa ogólna:<br/>sam model, bez kontekstu z bazy"]
+    G4 -- nie --> OG["Etap 3 (opcjonalny, w demo wyłączony: OGOLNA_ON=false):<br/>warstwa ogólna, sam model bez kontekstu z bazy"]
     OG --> G5{"Bramka 5<br/>odpowiedź pusta, za długa albo zawiera konkret<br/>(kwota, termin, artykuł prawa, adres, telefon, URL)?"}
     G5 -- tak --> D4
     G5 -- nie --> A3["Krótka odpowiedź ogólna, bez źródeł"]
 ```
 
-**Trzy niezależne bramki odmowy na pierwszym szczeblu.** Przed wyszukiwaniem odpadają pytania puste, krótsze niż 3 znaki, dłuższe niż 500 i próby manipulacji promptem (17 wzorców, dopasowywanych także po odwróceniu leetspeaku). Przed generacją: jeśli żaden fragment nie przekracza progu rerankera, model w ogóle nie jest wołany, a pytania graniczne ocenia osobne, tanie wywołanie modelu. Po generacji liczone jest pokrycie: udział ważonych IDF słów odpowiedzi, które faktycznie występują w kontekście.
+**Trzy niezależne bramki odmowy na pierwszym szczeblu.** Przed wyszukiwaniem odpadają pytania puste, krótsze niż 3 znaki, dłuższe niż 500 oraz próby manipulacji promptem: 95 wzorców injekcji i 3 wzorce podejrzanych adresów w `guards.py` (dopasowywane także po usunięciu znaków formatujących Unicode kategorii `Cf`, odwróceniu homoglyfów cyrylicy, leetspeaku, sklejeniu rozstrzelonych liter i korekcie typoglikemii), uzupełnione o analizę form morfologicznych czasowników przez Morfeusz2 (`rozkaz_po_znaczniku`) oraz kontrolę tur `user` i `assistant` w historii rozmowy. Przed generacją: jeśli żaden fragment nie przekracza progu rerankera, model w ogóle nie jest wołany, a pytania graniczne ocenia osobne, tanie wywołanie modelu. Po generacji liczone jest pokrycie: udział ważonych IDF słów odpowiedzi, które faktycznie występują w kontekście.
 
-**Trzeci szczebel odpowiada bez bazy, ale nigdy o Allegro.** Gdy obie sekcje odmówią, pytanie trafia do warstwy ogólnej (`src/ogolna.py`, wyłącznik `OGOLNA_ON`). Ta warstwa odrzuca wszystko, co wygląda na pytanie o Allegro, co dotyka tematu zablokowanego albo co odpadło blisko bazy, a wygenerowaną odpowiedź kasuje, jeśli pada w niej jakikolwiek konkret: kwota, termin, artykuł prawa, adres, telefon albo odnośnik.
+**Trzeci szczebel odpowiada bez bazy, ale nigdy o Allegro.** Gdy obie sekcje odmówią (lub etap 1 zatrzyma się na progu rerankera), pytanie trafia do opcjonalnej warstwy ogólnej (`src/ogolna.py`, wyłącznik `OGOLNA_ON`, w konfiguracji demo wyłączony przez `OGOLNA_ON=false`). Ta warstwa odrzuca wszystko, co wygląda na pytanie o Allegro, co dotyka tematu zablokowanego albo co odpadło blisko bazy, a wygenerowaną odpowiedź kasuje, jeśli pada w niej jakikolwiek konkret: kwota, termin, artykuł prawa, adres, telefon albo odnośnik.
 
 **Sędzia pracuje równolegle z generacją.** Pierwsze 40 tokenów czeka w buforze na jego werdykt, więc bramka nie kosztuje czasu do pierwszego tokenu. Gdy bramka po generacji odrzuci odpowiedź, która już poszła do przeglądarki, klient dostaje zdarzenie `reset` i czyści to, co pokazał.
 
@@ -92,18 +91,18 @@ flowchart TD
 
 | Parametr | Wartość |
 |---|---|
-| Kandydaci po RRF | 12 na sekcję |
-| Chunki podawane rerankerowi | `K_SUROWE_SEKCJI` = 6 na sekcję |
-| Okno rerankera | 192 tokeny, w parze tytuł artykułu plus fragment |
-| Kontekst do generacji | top 5 |
-| Próg rerankera | PL −2.0 (globalna kalibracja przy K=6 daje −2.75), EN −3.6 |
+| Kandydaci po RRF | `K_SUROWE_SEKCJI` = 18 na sekcję (wspólne zapytanie po `strony.agenci_wszystkich_stron()`) |
+| Chunki podawane rerankerowi | `K_SUROWE_SEKCJI` = 18 na sekcję |
+| Okno rerankera | `RERANKER_MAX_LEN` = 128 tokenów, w parze tytuł artykułu plus fragment |
+| Kontekst do generacji | `K_CHUNKOW_SEKCJI` = 8 po `strony.rozstrzygnij`, przycięte przez `przytnij_kontekst` (margines 4 pkt, minimum 3 chunki) |
+| Próg rerankera | PL −4.0 (kalibrowany przy K=18, oknie 128 i czystej tokenizacji BM25), EN −3.6 |
 | Próg pokrycia | PL 0.20, EN 0.35 |
 | Minimalna przewaga sekcji | `PRZEWAGA_SEKCJI_MIN` = 0.5 |
-| Okno historii rozmowy | 3 tury |
+| Okno historii rozmowy | 3 tury (`OKNO_HISTORII` = 3, limit API `MAX_WPISOW_HISTORII` = 6 wiadomości) |
 
-**Próg zależy od `K_SUROWE_SEKCJI`.** Kalibracja przy K=6 (`Pomiary/POMIAR_PROG_GLOBALNY_K6.md`) daje −2.75 jako najwyższy próg, przy którym rodzina pytań o przejęcie konta zostaje w komplecie: przy −2.50 schodzi na 6/7, a wobec −3.00 wszystkie kolumny są identyczne. Kolumny OOD w tej kalibracji: 12/19 pytań spoza tematu i 1/7 pytań o Allegro poza bazą odrzuconych już samym progiem.
+**Próg zależy od `K_SUROWE_SEKCJI` i okna rerankera.** W `src/lang_config.py` próg dla polskiego wynosi −4.0 (`Pomiary/POMIAR_PROG_GLOBALNY_K18.md`, pomiar dla `K_SUROWE_SEKCJI=18`, `RERANKER_MAX_LEN=128`, `RERANKER_INT8=true` oraz znormalizowanej tokenizacji BM25). Przy −4.0 przechodzi 70/70 pytań golden, 6/7 pytań o przejęcie konta (5/5 z trafionym artykułem), 50/50 pytań z literówkami po `spell.correct` i odpada za darmo 14/19 pytań spoza tematu (przy wcześniejszym −2.75 z kalibracji K=6 spadały 4 trafne pytania: do 69/70 golden, 5/7 bezpieczeństwa i 48/50 literówek).
 
-**Rozstrzyganie sekcji.** Wyszukiwanie idzie po obu sekcjach naraz, a `strony.rozstrzygnij` wybiera stronę dopiero po rerankingu, wymagając przewagi 0.5 punktu. Poniżej tej przewagi użytkownik zostaje w swojej zakładce. Kalibracja na dwóch ramionach naraz, bo blokada przerzutów podnosi jedno ramię i zeruje drugie.
+**Rozstrzyganie sekcji.** Pojedyncze wyszukiwanie hybrydowe (`strony.agenci_wszystkich_stron()`) idzie po obu sekcjach naraz, reranker ocenia kandydatów w oknie 128 tokenów, a `strony.rozstrzygnij` wybiera stronę dopiero po rerankingu, wymagając przewagi 0.5 punktu. Poniżej tej przewagi użytkownik zostaje w swojej zakładce. Kalibracja na dwóch ramionach naraz, bo blokada przerzutów podnosi jedno ramię i zeruje drugie. Gdy etap 1 odpadnie na bramce sędziego, pokrycia lub „model nie wie", etap 2 ponawia bramki i generację na drugiej sekcji z już pobranych wyników. Opcjonalny etap 3 (`OGOLNA_ON`, w demo `.env` wyłączony) uruchamia się dopiero po odmowie RAG.
 
 **Aliasy retrievalowe.** Chunki wybranych artykułów dostają dopisane słownictwo sytuacyjne (`src/aliasy.py`), doklejane wyłącznie do tekstu idącego do BM25, embeddingu i pary rerankera, nigdy do promptu ani do wyświetlanej treści. Artykuł o odzyskaniu dostępu do konta nie używa ani razu słów „włamał", „przejął", „nieautoryzowany", przez co pięć z siedmiu sformułowań ofiary w ogóle nie wchodziło do szóstki kandydatów. Po aliasie mediana top1 tej rodziny poszła z −1.709 na 0.591, a kolumny OOD w kalibracji progu nie drgnęły.
 
@@ -116,11 +115,11 @@ flowchart TD
 | Embeddingi | mmlw (PL), multilingual-e5-base (EN) | Trenowany pod polski, łapie znaczenie lepiej niż model wielojęzyczny |
 | Baza wektorowa | FAISS | Lokalna, szybka, wystarcza na tej skali |
 | Wyszukiwanie po słowach | BM25 + lematyzacja + trigramy | Sam embedding gubił pytania zbudowane wokół konkretnych słów |
-| Reranker | mmarco-mMiniLMv2 (118M) | 26x szybszy od bge-v2-m3 przy stracie jednego trafienia, po zmianie okna na 192 i doklejeniu tytułu jeszcze 3.81x szybszy i trafniejszy |
+| Reranker | mmarco-mMiniLMv2 (118M) | 26x szybszy od bge-v2-m3 przy stracie jednego trafienia; po eksperymencie z tytułem i oknem 192 (3.81x szybszy od 512) produkcyjne okno ustawiono na `RERANKER_MAX_LEN` = 128 |
 | Model odpowiadający | konfigurowalny przez `MODEL` | Na 11 realnych pytaniach PL apertus 8B był szybszy od Bielika-11B w 11 parach na 11, mediana 3.45 s wobec 6.54 s, najgorszy przypadek 6.3 s wobec 22.7 s |
 | Sędzia kontekstu | Bielik-11B (PL), Olmo-3-7B (EN) | Odpięty od modelu odpowiadającego, decyzja TAK/NIE jest lżejsza niż generacja |
 
-**Sędzia i mail mają własne zmienne.** `SEDZIA_MODEL` oraz `EMAIL_MODEL` są niezależne od `MODEL`. Sędzia celowo, bo decyzja TAK/NIE jest innym zadaniem niż generacja. Szkic maila (`agents_mail.py`) czyta `EMAIL_MODEL` na sztywno: to nie jest decyzja poparta pomiarem, tylko stan zastany.
+**Sędzia i mail mają własne zmienne.** `SEDZIA_MODEL` oraz `EMAIL_MODEL` są niezależne od `MODEL`. Sędzia celowo, bo decyzja TAK/NIE jest innym zadaniem niż generacja. Szkic maila (`src/agents_mail.py`) czyta `EMAIL_MODEL` i przekazuje go jawnie do klienta (`nowy_klient(model=EMAIL_MODEL)`), więc prefiksy OpenRouter działają spójnie w każdym wywołaniu.
 
 **Router dostawców.** Model z prefiksem `openai/`, `anthropic/`, `google/`, `x-ai/` lub `deepseek/` idzie przez OpenRouter, reszta przez `LLM_BASE_URL`. `src/koszty.py` trzyma cennik wejścia i wyjścia na milion tokenów i sumuje koszt na turę, także dla wywołań sędziego i szkicu maila.
 
@@ -132,28 +131,30 @@ Uzasadnienia z liczbami, razem z wariantami odrzuconymi, są w [DECYZJE.md](DECY
 
 | Zmiana | Przed | Po |
 |---|---|---|
-| Reranker: tytuł w parze, okno 192, k=12 | punkt odniesienia | **3.81x** szybciej, wyższa trafność |
+| Reranker (eksperyment historyczny): tytuł w parze, okno 192, k=12 | punkt odniesienia | **3.81x** szybciej, wyższa trafność |
 | Reranker: mmarco-mMiniLMv2 zamiast bge-v2-m3 | punkt odniesienia | **26x** szybciej, jedno trafienie mniej |
 | Przeliczenie embeddingów po dociągnięciu artykułu | 220 minut na 2121 chunkach | **162 sekundy** (2095 wierszy przepisanych, 26 policzonych, kosinus 1.000 z pełnym przeliczeniem) |
 | Przycinanie kontekstu sędziego | 72.7 ms zysku | odrzucone: łamie bramkę przy każdym limicie, domyślnie wyłączone |
 
 **Składanie macierzy zamiast pełnego przeliczania.** Chunk, którego tekst retrievalowy jest identyczny jak w starym korpusie, dostaje swój stary wiersz. Liczone są tylko teksty nowe oraz wszystkie chunki z aliasem, bo o tych drugich nie da się orzec, czy stary wektor powstał już z aliasem. Bezpiecznik: powyżej 40 nowych tekstów skrypt przerywa, bo zmieniło się wtedy więcej niż jeden dociągnięty artykuł.
 
-**Trzy artefakty trzeba odświeżać razem.** `chunks_*.json`, `*.bm25` i `*.faiss` mają osobne cache w pamięci procesu, unieważniane po znaczniku czasu własnego pliku. Podmiana samych chunków bez przebudowy indeksu nie wywoła błędu, tylko cicho rozjedzie numerację: FAISS zwróci pozycje ze starego indeksu, a odczytane zostaną nowe fragmenty. Osobny test (`tests/test_wektory_pozycyjnie.py`) pilnuje zgodności pozycyjnej wektorów z chunkami.
+**Trzy artefakty trzeba odświeżać razem.** `chunks_*.json`, `*.bm25` i `*.faiss` mają osobne cache w pamięci procesu, unieważniane po znaczniku czasu własnego pliku. Zarówno `ranking_faiss`, jak i `ranking_bm25` rzucają jawny `ValueError` przy rozbieżności rozmiaru indeksu względem wczytanych chunków, a osobny test (`tests/test_wektory_pozycyjnie.py`) pilnuje zgodności pozycyjnej wektorów z chunkami.
 
 ---
 
 ## Bezpieczeństwo i odporność
 
-**Manipulacja promptem.** Filtry wejścia odrzucają znane wzorce, także po odwróceniu leetspeaku, ale realną obroną jest oparcie odpowiedzi na kontekście i bramka pokrycia. Filtr wzorców to jedna warstwa, nie całość.
+**Manipulacja promptem.** Filtry wejścia w `src/guards.py` łączą 95 wzorców injekcji, 3 wzorce fałszywych adresów oraz analizę form morfologicznych czasowników w Morfeusz2 (`rozkaz_po_znaczniku`), działającą na znormalizowanych wariantach zapytania (po usunięciu znaków formatujących Unicode kategorii `Cf`, odwróceniu homoglyfów cyrylicy, leetspeaku, sklejeniu rozstrzelonych znaków i korekcie typoglikemii). Funkcja `sprawdz_historie` weryfikuje zarówno tury `user`, jak i `assistant`. Realną obroną pozostaje oparcie odpowiedzi na kontekście i bramka pokrycia. Filtr wzorców to jedna warstwa, nie całość.
+
+**Zamknięte parametry publicznego `/chat` i limit historii.** Publiczny model `ChatRequest` nie udostępnia przełączników wewnętrznych (`bielik_model`, `sedzia`, `ogolna`, `przepisz`, `bez_korekty`), więc klient nie może wyłączyć sędziego ani wymusić warstwy ogólnej. Okno historii zapytania ograniczone jest do `MAX_WPISOW_HISTORII` = 6 wiadomości (3 tury, spójnie z przycinaniem po stronie frontendu).
 
 **Logi bez danych osobowych.** `trudne.jsonl` dostaje wyłącznie nierozpoznane pojedyncze słowa, nigdy całe pytanie. Log analityczny zapisuje treść pytania dopiero po redakcji: maile, telefony, numery zamówień i adresy URL idą do `[ukryte]`.
 
 **Limity.** Globalny (domyślnie 15/min, 200/dzień) chroni budżet API, per IP (10/min, 40/dzień) chroni przed pojedynczym nadużywającym klientem. Osobne, luźniejsze progi mają oceny i panel. Wysyłka maila ma własny, najostrzejszy limit, bo to jedyne prawdziwe wywołanie zewnętrzne.
 
-**Awarie nie blokują odpowiedzi, ale zostawiają ślad.** Gdy sędzia albo dane IDF są niedostępne, bramka jest pomijana, a zapytanie odnotowane w logu jako `bramki_pominiete`. Gdy w oknie 50 zapytań ponad 20 procent ma pominiętą bramkę, serwer krzyczy na stderr. Model główny ma automatyczny fallback na zapasowy.
+**Awarie nie blokują odpowiedzi, ale zostawiają ślad.** Gdy sędzia albo dane IDF są niedostępne, bramka jest pomijana, a zapytanie odnotowane w logu jako `bramki_pominiete`. Wyniki z niepustą listą `bramki_pominiete` nie trafiają do cache odpowiedzi, a `cache_pobierz` zwraca kopię wpisu. Gdy w oknie 50 zapytań ponad 20 procent ma pominiętą bramkę, serwer krzyczy na stderr. Model główny ma automatyczny fallback na zapasowy, a błąd w `przepisz_zapytanie` wraca bezpiecznie do oryginalnego pytania.
 
-**Panel bez tokenu jest zamknięty, ale zbieranie działa.** Bez `ADMIN_TOKEN` kolejka zgłoszeń i reset statystyk odpowiadają kodem 503, a same zgłoszenia od użytkowników zapisują się dalej. Reset jest jedyną operacją nieodwracalną, wymaga nagłówka `x-admin-token` i archiwizuje log zamiast go kasować.
+**Panel bez tokenu jest zamknięty, ale zbieranie działa.** Bez `ADMIN_TOKEN` kolejka zgłoszeń i reset statystyk odpowiadają kodem 503, a same zgłoszenia od użytkowników zapisują się dalej. Bez poprawnego nagłówka `x-admin-token` endpoint `/admin/oceny` ukrywa pola `pytanie`, `odpowiedz`, `id_zapytania` i `cechy`, a `/admin/statystyki` zwraca pustą listę `top_pytania`. Reset jest jedyną operacją nieodwracalną, wymaga nagłówka `x-admin-token` i archiwizuje log zamiast go kasować.
 
 ---
 
@@ -165,7 +166,7 @@ Strumień SSE ma pięć typów zdarzeń: `krok` (co system właśnie robi), `tok
 
 Każda tura zapisuje do logu analitycznego cechy decyzji: `rerank_top1`, liczbę chunków, `zrodlo_top1`, werdykt sędziego, wartość pokrycia, numer etapu drabiny, wybraną stronę, powód odmowy z listy `prog_rerank`, `sedzia`, `pokrycie`, `model_nie_wie`, `jawna_odmowa`, `brak_generacji`, oraz latencję i koszt tokenów. Panel liczy z tego rozkłady, kwantyle latencji i szeregi dzienne.
 
-Frontend: **Next.js 16 / React 19** (`frontend-next/`, ok. 4.9 tys. linii TSX). Czat ze streamingiem, klikalne cytaty, panel edycji maila z porzuceniem szkicu, 15-sekundowym oknem na cofnięcie wysyłki i korektą po wysłaniu, oraz panel analityczny pod `/admin` z wykresami Recharts. Przeglądarka nie rozmawia z FastAPI bezpośrednio, wszystko idzie przez Route Handlery, więc jeden origin i zero CORS.
+Frontend: **Next.js 16 / React 19** (`frontend-next/`, ok. 8.0 tys. linii TSX i TS). Czat ze streamingiem, klikalne cytaty, panel edycji maila z porzuceniem szkicu, 15-sekundowym oknem na cofnięcie wysyłki i korektą po wysłaniu, oraz panel analityczny pod `/admin` z wykresami Recharts. Przeglądarka nie rozmawia z FastAPI bezpośrednio, wszystko idzie przez Route Handlery, więc jeden origin i zero CORS. Route Handler `/api/chat` zwraca JSON 502 przy niedostępnym backendzie i zachowuje rzeczywisty kod oraz `content-type` przy błędach, a klient czatu sprawdza `res.ok` przed odczytem strumienia SSE i przycina wysyłaną historię do 6 ostatnich wiadomości.
 
 **Cytaty.** Prompt każe wstawiać odnośniki `[n]` i zabrania gołych adresów URL. Kod wycina linki z tekstu i mapuje `[n]` na źródło. Cytaty służą wyłącznie do wyświetlania, do odmowy używane jest pokrycie, nie obecność `[n]`.
 
@@ -177,15 +178,15 @@ Frontend: **Next.js 16 / React 19** (`frontend-next/`, ok. 4.9 tys. linii TSX). 
 
 ## Wersja dwujęzyczna i wysyłka maila
 
-Druga, równoległa ścieżka dla klienta anglojęzycznego: własny embedder (`multilingual-e5-base`), własny indeks, własny sędzia i własne progi odmowy (`prog_rerank` −3.6, `prog_pokrycia` 0.35 wobec −2.0 i 0.20 dla polskiego). Językiem steruje detekcja po częstości słów, nie przełącznik, więc pytanie po polsku zawsze dostaje odpowiedź po polsku.
+Druga, równoległa ścieżka dla klienta anglojęzycznego: własny embedder (`multilingual-e5-base`), własny indeks, własny sędzia i własne progi odmowy (`prog_rerank` −3.6, `prog_pokrycia` 0.35 wobec −4.0 i 0.20 dla polskiego). Językiem steruje detekcja po częstości słów, nie przełącznik, więc pytanie po polsku zawsze dostaje odpowiedź po polsku.
 
-Panel edycji maila ma prawdziwy przycisk wysyłki. Treść idzie do stałej demo-skrzynki sprzedawcy, a potwierdzenie z numerem zgłoszenia na adres klienta, przez REST Resend, bez SMTP. Bez skonfigurowanego `RESEND_API_KEY` wysyłka zwraca czytelny błąd konfiguracji, nigdy fałszywy sukces. Log serwera zapisuje tylko numer zgłoszenia, kategorię, powód odmowy dostawcy i wynik, nigdy adresu ani treści.
+Panel edycji maila ma prawdziwy przycisk wysyłki. Treść idzie do stałej demo-skrzynki sprzedawcy, a na adres klienta trafia wyłącznie potwierdzenie z numerem zgłoszenia, oczyszczoną kategorią (bez znaków sterujących) i klauzulą informacyjną, bez odsyłania surowej treści wiadomości (`tresc`), przez REST Resend i bez SMTP. Bez skonfigurowanego `RESEND_API_KEY` wysyłka zwraca czytelny błąd konfiguracji, nigdy fałszywy sukces. Log serwera zapisuje tylko numer zgłoszenia, kategorię, powód odmowy dostawcy i wynik, nigdy adresu ani treści.
 
 ---
 
 ## Pętla uczenia z produkcji
 
-Odmowa z powodem z listy `prog_rerank`, `sedzia`, `pokrycie`, `model_nie_wie`, `jawna_odmowa` albo `brak_generacji` może trafić do kolejki zgłoszeń (`RAG/kolejka.jsonl`, identyfikator ośmioznakowy, retencja adresu 30 dni). Panel pozwala oznaczyć zgłoszenie etykietą `luka_w_bazie`, `prog_za_wysoki`, `poza_zakresem` albo `spam`. Dla luki w bazie `src/petla.py` składa listę do przeglądu z propozycją źródła i wynikiem rerankera, `src/dociagnij.py` pobiera brakujący artykuł do korpusu, a `src/zastosuj_przeglad.py` stosuje decyzje człowieka.
+Odmowa z powodem z listy `prog_rerank`, `sedzia`, `pokrycie`, `model_nie_wie`, `jawna_odmowa` albo `brak_generacji` może trafić do kolejki zgłoszeń (`RAG/kolejka.jsonl`, dwunastoznakowy identyfikator hex, retencja adresu 30 dni). Panel pozwala oznaczyć zgłoszenie etykietą `luka_w_bazie`, `prog_za_wysoki`, `poza_zakresem` albo `spam`. Dla luki w bazie `src/petla.py` składa listę do przeglądu z propozycją źródła i wynikiem rerankera, `src/dociagnij.py` pobiera brakujący artykuł do korpusu, a `src/zastosuj_przeglad.py` stosuje decyzje człowieka.
 
 Brama adresów w `dociagnij.py`: 184 z 184 prawdziwych adresów pomocy kupującego przechodzą, 7 z 7 adresów o złej głębokości ścieżki, złym hoście lub schemacie `http` jest odrzucanych przed pobraniem.
 
@@ -198,12 +199,12 @@ Pierwsze domknięcie pętli na żywym zgłoszeniu: dociągnięcie brakującego a
 ```
 src/            backend: pipeline, bramki, retrieval, agenci, API, pętla uczenia
 frontend-next/  frontend Next.js, czat i panel analityczny
-tests/          590 testow jednostkowych, bez wywołań modelu
+tests/          685 testy jednostkowe, bez wywołań modelu
 docker/         compose, Dockerfile API, Caddy, skrypty kopii zapasowych
-RAG/            korpus, indeksy i logi (poza gitem)
-Pomiary/        skrypty pomiarowe i raporty (poza gitem)
+RAG/            korpus w gicie (chunks*.json, docs*/*.md, zestaw_regresji.json); indeksy i logi poza gitem
+Pomiary/        skrypty pomiarowe i raporty (measure_*.py i outputs/ poza gitem)
 ```
 
-Repozytorium nie zawiera korpusu: katalogi `RAG/docs*`, zbudowane indeksy i logi są poza gitem. Skrypty ETL (scraping, chunking, scalanie korpusu, embedder, budowa indeksów) są w `src/`.
+W Gicie śledzone są pliki korpusu `RAG/chunks*.json`, artykuły źródłowe `RAG/docs*/*.md` (`docs/`, `docs_sprzedaz/`, `docs_sprzedaz_en/`) oraz `RAG/zestaw_regresji.json`. Zbudowane indeksy i pliki robocze (`*.bm25`, `*.faiss`, `*.npy`, `*.pkl`, `*.jsonl`, w tym `log_analytics.jsonl`, `kolejka.jsonl` i `trudne.jsonl`) są ignorowane przez Git. Skrypty ETL (scraping, chunking, scalanie korpusu, embedder, budowa indeksów) są w `src/`.
 
 Szczegóły: [DECYZJE.md](DECYZJE.md).

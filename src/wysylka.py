@@ -1,4 +1,5 @@
 import os
+import re
 import secrets
 import sys
 
@@ -50,7 +51,8 @@ def wyslij_potwierdzenie(email: str, kategoria: str | None, temat: str, tresc: s
     korekta = ticket is not None
     ticket = ticket or secrets.token_hex(4).upper()
     naglowki = {'Authorization': f'Bearer {klucz}', 'Content-Type': 'application/json'}
-    kategoria_tekst = kategoria or t['brak_kategorii']
+    kategoria_czysta = re.sub(r'[\x00-\x1f\x7f]+', ' ', kategoria).strip() if kategoria else ''
+    kategoria_tekst = kategoria_czysta or t['brak_kategorii']
     klucz_temat_sprzedawca = 'temat_sprzedawca_korekta' if korekta else 'temat_sprzedawca'
     klucz_temat_klient = 'temat_klient_korekta' if korekta else 'temat_klient'
 
@@ -64,7 +66,7 @@ def wyslij_potwierdzenie(email: str, kategoria: str | None, temat: str, tresc: s
         'from': nadawca,
         'to': email,
         'subject': t[klucz_temat_klient].format(ticket=ticket),
-        'text': t['tresc_klient'].format(ticket=ticket, kategoria=kategoria_tekst, tresc=tresc, klauzula=t['klauzula']),
+        'text': t['tresc_klient'].format(ticket=ticket, kategoria=kategoria_tekst, klauzula=t['klauzula']),
     }
 
     with httpx.Client(timeout=10.0) as klient:

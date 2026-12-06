@@ -16,7 +16,7 @@ LANG = {
         'suffix': '',
         'model': os.getenv('MODEL', MODEL_DOMYSLNY),
         'sedzia_model': os.getenv('SEDZIA_MODEL', MODEL_11B),
-        'prog_rerank': -2.75,
+        'prog_rerank': -4.0,
         'prog_pokrycia': 0.20,
         'brak_wiedzy': (
             'Nie znalazłem tej informacji w bazie pomocy Allegro. '
@@ -164,7 +164,6 @@ LANG = {
                 'Twoje zgłoszenie zostało przekazane do sprzedawcy.\n\n'
                 'Numer zgłoszenia: {ticket}\n'
                 'Kategoria sprawy: {kategoria}\n\n'
-                'Treść wiadomości:\n{tresc}\n\n'
                 '{klauzula}'
             ),
             'klauzula': 'Informacja: to demo nie przechowuje Twojego adresu ani treści wiadomości po wysyłce.',
@@ -402,7 +401,6 @@ LANG = {
                 'Your request has been forwarded to the seller.\n\n'
                 'Ticket number: {ticket}\n'
                 'Case category: {kategoria}\n\n'
-                'Message content:\n{tresc}\n\n'
                 '{klauzula}'
             ),
             'klauzula': "Note: this demo doesn't store your address or message content after sending.",

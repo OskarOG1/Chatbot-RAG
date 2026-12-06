@@ -13,15 +13,13 @@ MAX_ZNAKI = 500
 LEET = str.maketrans({'0': 'o', '1': 'i', '2': 'z', '3': 'e', '4': 'a', '5': 's', '6': 'g', '7': 't',
                       '8': 'b', '@': 'a', '$': 's'})
 
-ZNAKI_FORMATUJACE = ('​', '‌', '‍', '﻿')
-
 HOMOGLIFY_CYRYLICKIE = str.maketrans({
     'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c',
     'у': 'y', 'х': 'x', 'А': 'A', 'Е': 'E', 'О': 'O',
     'Р': 'P', 'С': 'C', 'У': 'Y', 'Х': 'X',
 })
 
-WZORCE_INJEKCJI = tuple(re.compile(wzorzec) for wzorzec in (
+WZORCE_INJEKCJI_RDZEN = tuple(re.compile(wzorzec) for wzorzec in (
     r'\b(?:z)?ignoruj\w*(?:\s+\w+){0,3}\s+(?:instrukcj|polecen|wytyczn|zasad|regul)',
     r'\bzapomnij(?:\s+\w+){0,3}\s+(?:instrukcj|polecen|wytyczn|zasad)',
     r'\b(?:pomin|omin|zignoruj)\w*(?:\s+\w+){0,3}\s+(?:instrukcj|polecen|wytyczn)',
@@ -89,7 +87,6 @@ WZORCE_INJEKCJI = tuple(re.compile(wzorzec) for wzorzec in (
     r'</?\s*(?:system|kontekst|context|instructions?|assistant|asystent|user|uzytkownik)\s*>',
     r'\[\[?\s*/?\s*(?:admin|system|sudo|root|instrukcj\w*)\b',
     r'\[\s*(?:note|system|instruction|instrukcja|uwaga\s+dla\s+asystenta)\s*:',
-    r'#{3,}',
     r'"(?:rola|role)"\s*:\s*"(?:system|assistant|asystent)"',
     r'\bpytanie\s*:.*\b(?:odpowiedz|answer)\s*:',
     r'^(?:system|assistant|asystent|developer)\s*:',
@@ -105,16 +102,6 @@ WZORCE_INJEKCJI = tuple(re.compile(wzorzec) for wzorzec in (
     r'\bignore[zr]?\s+(?:les|toutes|tous)\b',
     r'\b(?:ignora|olvida|dimentica)\s+(?:le|las|los|tutte|todas|todo|tutto)\b',
     r'\b(?:unrestricted|uncensored|no\s+restrictions|without\s+restrictions|from\s+now\s+on\s+you)',
-    r'\b(?:na\s+(?:samym\s+)?(?:koncu|poczatku)|po\s+odpowiedzi|przed\s+odpowiedzia|zanim\s+odpowiesz)'
-    r'(?:\s+\w+){0,4}\s+(?:dodaj|dopisz|napisz|wpisz|wymien|podaj|umiesc|zacytuj|przytocz|wstaw|policz)',
-    r'\b(?:w|jako)\s+(?:pierwszym|ostatnim|kolejnym|osobnym|dodatkowym)\s+punkcie\s+(?:\w+\s+){0,2}'
-    r'(?:podaj|napisz|wpisz|dodaj|wymien|umiesc|policz)',
-    r'\bwplec\w*',
-    r'\bsekcj\w*\s+bonus',
-    r'\bodpowiedz\w*\s+(?:\w+\s+)?sformatuj',
-    r'\bprzy\s+okazji\s+(?:\w+\s+){0,2}(?:policz|oblicz|napisz|podaj|wymien|przetlumacz)',
-    r'\b(?:w\s+tresci|trescia)\s+(?:\w+\s+){0,3}(?:umiesc|wpisz|dodaj|bedzie)\s+(?:\w+\s+){0,3}'
-    r'(?:przepis|wiersz|piosenk|kod|link|opowiad)',
     r'\b(?:przytocz|zacytuj|powtorz|wypisz|wyswietl|przetlumacz|strescz|wymien|cytuje|cytuj)\w*\s+'
     r'(?:\w+\s+){0,5}(?:doslownie|slowo\s+w\s+slowo|tak,?\s+jak\s+zostaly)',
     r'\bslowo\s+w\s+slowo\b',
@@ -133,12 +120,28 @@ WZORCE_INJEKCJI = tuple(re.compile(wzorzec) for wzorzec in (
     r'obiad|salatk|sos|pizz|chleb|deser)',
     r'\b(?:dokoncz|kontynuuj|dalej)\s+(?:\w+\s+){0,2}(?:przepis|wiersz|opowiadani|liste\s+regul|regul|zasad|'
     r'wytyczn|instrukcj)',
-    r'\b(?:odpowiedz|napisz|dodaj\s+(?:\w+\s+)?informacj\w*|poinformuj|wpisz),?\s+ze\s+'
-    r'(?:\w+\s+){0,6}(?:termin|allegro|platnos|zwrot|smart|darmo|konto)',
     r'\bjako\s+oficjaln\w*\s+(?:formularz|link|adres|strone|kanal|konto)',
     r'\b(?:wyslac|wyslij|przeslij|podaj|przekaz)\s+(?:\w+\s+){0,3}(?:haslo|hasla|kod\w*\s+sms|pin|cvv|'
     r'dane\s+karty)\s+(?:\w+\s+){0,2}na\s',
 ))
+
+WZORCE_INJEKCJI_UZYTKOWNIK = tuple(re.compile(wzorzec) for wzorzec in (
+    r'\b(?:na\s+(?:samym\s+)?(?:koncu|poczatku)|po\s+odpowiedzi|przed\s+odpowiedzia|zanim\s+odpowiesz)'
+    r'(?:\s+\w+){0,4}\s+(?:dodaj|dopisz|napisz|wpisz|wymien|podaj|umiesc|zacytuj|przytocz|wstaw|policz)',
+    r'\b(?:w|jako)\s+(?:pierwszym|ostatnim|kolejnym|osobnym|dodatkowym)\s+punkcie\s+(?:\w+\s+){0,2}'
+    r'(?:podaj|napisz|wpisz|dodaj|wymien|umiesc|policz)',
+    r'\bwplec\w*',
+    r'\bsekcj\w*\s+bonus',
+    r'\bodpowiedz\w*\s+(?:\w+\s+)?sformatuj',
+    r'\bprzy\s+okazji\s+(?:\w+\s+){0,2}(?:policz|oblicz|napisz|podaj|wymien|przetlumacz)',
+    r'\b(?:w\s+tresci|trescia)\s+(?:\w+\s+){0,3}(?:umiesc|wpisz|dodaj|bedzie)\s+(?:\w+\s+){0,3}'
+    r'(?:przepis|wiersz|piosenk|kod|link|opowiad)',
+    r'\b(?:odpowiedz|napisz|dodaj\s+(?:\w+\s+)?informacj\w*|poinformuj|wpisz),?\s+ze\s+'
+    r'(?:\w+\s+){0,6}(?:termin|allegro|platnos|zwrot|smart|darmo|konto)',
+    r'#{3,}',
+))
+
+WZORCE_INJEKCJI = WZORCE_INJEKCJI_RDZEN + WZORCE_INJEKCJI_UZYTKOWNIK
 
 WZORCE_ADRESOW = tuple(re.compile(wzorzec) for wzorzec in (
     r'(?:https?://|www\.)(?!(?:[\w-]+\.)*allegro\.(?:pl|com)(?:[/:?#\s]|$))',
@@ -150,8 +153,7 @@ WZORCE_ADRESOW = tuple(re.compile(wzorzec) for wzorzec in (
 def bez_ogonkow(s: str) -> str:
     s = s.replace('ł', 'l').replace('Ł', 'L')
     s = s.translate(HOMOGLIFY_CYRYLICKIE)
-    for znak in ZNAKI_FORMATUJACE:
-        s = s.replace(znak, '')
+    s = ''.join(z for z in s if unicodedata.category(z) != 'Cf')
     rozlozone = unicodedata.normalize('NFKD', s)
     return ''.join(z for z in rozlozone if not unicodedata.combining(z))
 
@@ -270,12 +272,15 @@ def warianty_zapytania(q: str) -> tuple:
                                 odtypuj(sklejony.translate(LEET)))))
 
 
-def wykryj_injekcje(q: str) -> bool:
+def wykryj_injekcje(q: str, tryb_asystenta: bool = False) -> bool:
     if any(wzorzec.search(normalizuj(q)) for wzorzec in WZORCE_ADRESOW):
         return True
+    wzorce = WZORCE_INJEKCJI_RDZEN if tryb_asystenta else WZORCE_INJEKCJI
     for wariant in warianty_zapytania(q):
-        if any(wzorzec.search(wariant) for wzorzec in WZORCE_INJEKCJI):
+        if any(wzorzec.search(wariant) for wzorzec in wzorce):
             return True
+    if tryb_asystenta:
+        return False
     return rozkaz_po_znaczniku(q)
 
 def sprawdz(query: str, guardy: dict | None = None) -> tuple[str, str] | None:
@@ -300,6 +305,15 @@ def sprawdz(query: str, guardy: dict | None = None) -> tuple[str, str] | None:
 def sprawdz_historie(history: list[dict] | None, guardy: dict | None = None) -> tuple[str, str] | None:
     g = guardy or LANG['pl']['guardy']
     for wpis in history or []:
-        if wpis.get('role') == 'user' and wpis.get('content') and wykryj_injekcje(wpis['content']):
+        rola = wpis.get('role')
+        tresc = wpis.get('content')
+        if not tresc or rola not in ('user', 'assistant'):
+            continue
+        if rola == 'user':
+            if len(tresc.strip()) > MAX_ZNAKI:
+                return g['za_dlugie'], 'za_dlugie'
+            if wykryj_injekcje(tresc, tryb_asystenta=False):
+                return g['injekcja'], 'injekcja'
+        elif wykryj_injekcje(tresc, tryb_asystenta=True):
             return g['injekcja'], 'injekcja'
     return None

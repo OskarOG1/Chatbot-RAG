@@ -10,11 +10,25 @@ export async function POST(request: NextRequest) {
     headers['x-forwarded-for'] = forwardedFor;
   }
 
-  const upstream = await fetch(`${FASTAPI_URL}/chat/stream`, {
-    method: 'POST',
-    headers,
-    body,
-  });
+  let upstream: Response;
+  try {
+    upstream = await fetch(`${FASTAPI_URL}/chat/stream`, {
+      method: 'POST',
+      headers,
+      body,
+    });
+  } catch {
+    return Response.json({ typ: 'blad', kod: 502, tekst: 'Backend unavailable' }, { status: 502 });
+  }
+
+  if (!upstream.ok) {
+    return new Response(upstream.body, {
+      status: upstream.status,
+      headers: {
+        'content-type': upstream.headers.get('content-type') ?? 'application/json',
+      },
+    });
+  }
 
   return new Response(upstream.body, {
     status: upstream.status,

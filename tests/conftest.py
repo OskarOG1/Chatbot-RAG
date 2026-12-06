@@ -147,6 +147,7 @@ class AtrapaPipeline:
 def atrapa_pipeline(monkeypatch, chunk, tmp_path):
     import pipeline
     monkeypatch.setattr(pipeline, 'LOG_TRUDNE', tmp_path / 'trudne_test.jsonl')
+    monkeypatch.setattr(pipeline, 'OGOLNA_ON', True)
     idf = {'konto': 1.0, 'haslo': 2.0, 'zwrot': 1.5}
     monkeypatch.setitem(pipeline.IDF_DANE, 'pl', (idf, 3.0, True))
     return AtrapaPipeline(monkeypatch, chunk)

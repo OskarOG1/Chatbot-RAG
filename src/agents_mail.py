@@ -21,7 +21,7 @@ def napisz_email(history: list[dict], chunks: list, lang: str = 'pl', kategoria:
              'Now write the message draft based on the conversation above and the process in the context.')
     wiadomosci.append({'role': 'user', 'content': tresc})
 
-    with nowy_klient() as k:
+    with nowy_klient(model=EMAIL_MODEL) as k:
         odp = k.chat.completions.create(
             model=EMAIL_MODEL,
             messages=wiadomosci,

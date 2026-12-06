@@ -6,6 +6,7 @@ from sentence_transformers import CrossEncoder
 import unicodedata
 import pickle
 import os
+import re
 import sys
 import simplemma
 import aliasy
@@ -21,6 +22,7 @@ RERANKER_INT8 = os.getenv('RERANKER_INT8', 'true').lower() in ('1', 'true', 'yes
 ROOT = Path(__file__).resolve().parent.parent
 RAG_DIR = ROOT / 'RAG'
 K_RRF = 60
+TOKENY_BM25 = re.compile(r'[^\W_]+', re.UNICODE)
 DOSZYCIE_SASIADOW_ON = os.getenv('DOSZYCIE_SASIADOW_ON', 'false').lower() in ('1', 'true', 'yes')
 K_SASIEDZI_SEKCJI = int(os.getenv('K_SASIEDZI_SEKCJI', '5'))
 
@@ -49,7 +51,7 @@ def kandydaci_rrf(query, query_emb, agent, k_surowe, lang='pl'):
 
     chunki = wczytaj_chunki(agent, lang)
     r_faiss = ranking_faiss(query_emb, agent, chunki, lang)
-    r_bm25 = ranking_bm25(query, agent, lang)
+    r_bm25 = ranking_bm25(query, agent, lang, chunki)
     punkty = rrf([r_faiss, r_bm25])
     posortowane = sorted(punkty, key=punkty.get, reverse=True)
 
@@ -189,8 +191,11 @@ def wczytaj_chunki(agent:str, lang:str='pl') -> list[dict]:
 def ranking_faiss(query_emb, agent:str, chunki: list[dict], lang:str='pl') -> list[int]:
 
   index = get_faiss(agent, lang)
-  assert index.ntotal == len(chunki), \
-      f'niezgodnosc indeksu {agent}{LANG[lang]["suffix"]}: index.ntotal={index.ntotal} != len(chunki)={len(chunki)}'
+  if index.ntotal != len(chunki):
+      raise ValueError(
+          f'niezgodnosc indeksu {agent}{LANG[lang]["suffix"]}: '
+          f'index.ntotal={index.ntotal} != len(chunki)={len(chunki)}'
+      )
   _, idx = index.search(query_emb, len(chunki))
 
   return [i for i in idx[0] if i != -1]
@@ -199,15 +204,13 @@ def ortografia(token, n=3):
     t = f'#{token}'
     return [t[i:i+n] for i in range(len(t) - n + 1)] if len(t) >= n else [t]
 
-def tokenizacja(tekst:str, lang:str='pl') -> list[str]:
+def tokenizacja(tekst: str, lang: str = 'pl') -> list[str]:
     wynik = []
     lemma_lang = LANG[lang]['lemma_lang']
 
-    for slowo in tekst.split():
-
-        lemantyzacja = simplemma.lemmatize(slowo, lang=lemma_lang)
-
-        wynik.append(normalizacja(lemantyzacja))
+    for slowo in TOKENY_BM25.findall(tekst.lower()):
+        lemantyzacja = normalizacja(simplemma.lemmatize(slowo, lang=lemma_lang))
+        wynik.append(lemantyzacja)
         wynik.extend(ortografia(lemantyzacja, 3))
     return wynik
 
@@ -218,9 +221,15 @@ def normalizacja(tekst:str) -> str:
     tekst = ''.join(c for c in tekst if not unicodedata.combining(c))
     return tekst.lower()
 
-def ranking_bm25(query:str, agent:str, lang:str='pl') -> list[int]:
-
+def ranking_bm25(query: str, agent: str, lang: str = 'pl', chunki: list[dict] | None = None) -> list[int]:
     bm25 = get_bm25(agent, lang)
+    if chunki is None:
+        chunki = wczytaj_chunki(agent, lang)
+    if bm25.corpus_size != len(chunki):
+        raise ValueError(
+            f'niezgodnosc indeksu bm25 {agent}{LANG[lang]["suffix"]}: '
+            f'bm25.corpus_size={bm25.corpus_size} != len(chunki)={len(chunki)}'
+        )
     wyniki = bm25.get_scores(tokenizacja(query, lang))
 
     return list(np.argsort(wyniki)[::-1])
