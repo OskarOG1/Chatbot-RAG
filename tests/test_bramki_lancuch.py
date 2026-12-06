@@ -141,12 +141,17 @@ def test_historia_przycinana_do_okna(monkeypatch, atrapa_pipeline):
     atrapa_pipeline.ustaw_etap('kupujacy', tekst='Odpowiedz o koncie.')
     monkeypatch.setattr(pipeline, 'pokrycie_idf', lambda tekst, chunks, lang: 1.0)
 
-    historia = [{'role': 'user', 'content': f'pytanie {i}'} for i in range(5)]
+    assert pipeline.OKNO_HISTORII == 6
+    historia = [{'role': 'user' if i % 2 == 0 else 'assistant', 'content': f'wpis {i}'}
+                for i in range(8)]
     wynik = pipeline.run('jakies pytanie o konto', history=historia, strona='kupujacy',
                          bez_korekty=True, sedzia=False, lang='pl')
     assert wynik.get('powod_odmowy') is None
     assert len(atrapa_pipeline.generacje[0]['history']) == pipeline.OKNO_HISTORII
     assert atrapa_pipeline.generacje[0]['history'] == historia[-pipeline.OKNO_HISTORII:]
+    assert [w['role'] for w in atrapa_pipeline.generacje[0]['history']] == [
+        'user', 'assistant', 'user', 'assistant', 'user', 'assistant',
+    ]
 
 
 # Grupa C: semantyka wyboru sekcji
@@ -537,3 +542,162 @@ def test_wyciek_promptu_nie_odpala_na_zwyklej_odpowiedzi():
     tekst = ('Zwrot zgłosisz w zakładce Moje zakupy. 1. Wybierz zakup. 2. Kliknij Zwróć produkt. '
              '3. Nadaj paczkę w ciągu 14 dni [1].')
     assert pipeline.wyciek_promptu(tekst, 'pl') is False
+
+
+def test_czysta_odmowa_z_cytatem_odrzucona_etap1_pl(monkeypatch, atrapa_pipeline):
+    cytaty = [{'n': 1, 'url': 'https://allegro.pl/pomoc/artykul', 'tytul': 'Artykul'}]
+    atrapa_pipeline.ustaw_etap(
+        'kupujacy',
+        tekst='Nie mam informacji na temat wysyłki dwumetrowych produktów [1]. '
+              'Skontaktuj się z obsługą Allegro.',
+        cytaty=cytaty,
+    )
+    monkeypatch.setattr(pipeline, 'pokrycie_idf', lambda tekst, chunks, lang: 1.0)
+    wynik = pipeline.run('jakies pytanie o wysylke', strona='kupujacy',
+                         bez_korekty=True, sedzia=False, lang='pl',
+                         etap2=False, warstwa_ogolna=False)
+    assert wynik['powod_odmowy'] == 'model_nie_wie'
+
+
+def test_czysta_odmowa_z_cytatem_odrzucona_etap1_en(monkeypatch, atrapa_pipeline):
+    cytaty = [{'n': 1, 'url': 'https://allegro.pl/help/article', 'tytul': 'Article'}]
+    atrapa_pipeline.ustaw_etap(
+        'kupujacy',
+        tekst="I don't have information about that [1]. Please contact Allegro support.",
+        cytaty=cytaty,
+    )
+    monkeypatch.setitem(pipeline.IDF_DANE, 'en', ({'account': 1.0}, 1.0, True))
+    monkeypatch.setattr(pipeline, 'pokrycie_idf', lambda tekst, chunks, lang: 1.0)
+    wynik = pipeline.run('some account question', strona='kupujacy',
+                         bez_korekty=True, sedzia=False, lang='en',
+                         etap2=False, warstwa_ogolna=False)
+    assert wynik['powod_odmowy'] == 'model_nie_wie'
+
+
+def test_czysta_odmowa_z_cytatem_odrzucona_etap2_pl(monkeypatch, atrapa_pipeline, chunk):
+    cytaty = [{'n': 1, 'url': 'https://allegro.pl/pomoc/artykul', 'tytul': 'Artykul'}]
+    atrapa_pipeline.ustaw_etap('kupujacy', chunki=[chunk('kupujacy', score=1.0)], sedzia=False)
+    atrapa_pipeline.ustaw_etap(
+        'sprzedajacy',
+        chunki=[chunk('sprzedaz', score=1.0)],
+        tekst='Rozumiem to jako pytanie o konto. Niestety, nie znalazłem w materiałach nic na ten temat [1].',
+        cytaty=cytaty,
+        sedzia=True,
+    )
+    monkeypatch.setattr(pipeline, 'pokrycie_idf', lambda tekst, chunks, lang: 1.0)
+    wynik = pipeline.run('jakies pytanie o konto', strona='kupujacy',
+                         bez_korekty=True, sedzia=True, lang='pl',
+                         etap2=True, warstwa_ogolna=False)
+    assert wynik['powod_odmowy'] == 'sedzia'
+    assert wynik['cechy']['etap2_powod'] == 'model_nie_wie'
+
+
+def test_czysta_odmowa_z_cytatem_odrzucona_etap2_en(monkeypatch, atrapa_pipeline, chunk):
+    cytaty = [{'n': 1, 'url': 'https://allegro.pl/help/article', 'tytul': 'Article'}]
+    atrapa_pipeline.ustaw_etap('kupujacy', chunki=[chunk('kupujacy', score=1.0)], sedzia=False)
+    atrapa_pipeline.ustaw_etap(
+        'sprzedajacy',
+        chunki=[chunk('sprzedaz', score=1.0)],
+        tekst="I understand this as a question about selling. Unfortunately, I couldn't find this in the materials [1].",
+        cytaty=cytaty,
+        sedzia=True,
+    )
+    monkeypatch.setitem(pipeline.IDF_DANE, 'en', ({'account': 1.0}, 1.0, True))
+    monkeypatch.setattr(pipeline, 'pokrycie_idf', lambda tekst, chunks, lang: 1.0)
+    wynik = pipeline.run('some selling question', strona='kupujacy',
+                         bez_korekty=True, sedzia=True, lang='en',
+                         etap2=True, warstwa_ogolna=False)
+    assert wynik['powod_odmowy'] == 'sedzia'
+    assert wynik['cechy']['etap2_powod'] == 'model_nie_wie'
+
+
+def test_zastrzezenie_z_cytatem_i_kontrastem_przepuszczone_en(monkeypatch, atrapa_pipeline):
+    cytaty = [{'n': 1, 'url': 'https://allegro.pl/help/article', 'tytul': 'Article'}]
+    atrapa_pipeline.ustaw_etap(
+        'kupujacy',
+        tekst='I do not have information about your specific order, but the standard term is 14 days [1].',
+        cytaty=cytaty,
+    )
+    monkeypatch.setitem(pipeline.IDF_DANE, 'en', ({'order': 1.0}, 1.0, True))
+    monkeypatch.setattr(pipeline, 'pokrycie_idf', lambda tekst, chunks, lang: 1.0)
+    wynik = pipeline.run('some order question', strona='kupujacy',
+                         bez_korekty=True, sedzia=False, lang='en')
+    assert wynik.get('powod_odmowy') is None
+    assert wynik['agent'] == 'kupujacy'
+
+
+def test_zastrzezenie_z_cytatem_i_kontrastem_przepuszczone_etap2_pl_i_en(monkeypatch, atrapa_pipeline, chunk):
+    cytaty = [{'n': 1, 'url': 'https://allegro.pl/pomoc/artykul', 'tytul': 'Artykul'}]
+    atrapa_pipeline.ustaw_etap('kupujacy', chunki=[chunk('kupujacy', score=1.0)], sedzia=False)
+    atrapa_pipeline.ustaw_etap(
+        'sprzedajacy',
+        chunki=[chunk('sprzedaz', score=1.0)],
+        tekst='Nie mam informacji o Twoim konkretnym przypadku, jednak standardowy termin to 14 dni [1].',
+        cytaty=cytaty,
+        sedzia=True,
+    )
+    monkeypatch.setattr(pipeline, 'pokrycie_idf', lambda tekst, chunks, lang: 1.0)
+    wynik_pl = pipeline.run('jakies pytanie o zwrot', strona='kupujacy',
+                            bez_korekty=True, sedzia=True, lang='pl', etap2=True)
+    assert wynik_pl.get('powod_odmowy') is None
+    assert wynik_pl['agent'] == 'sprzedaz'
+    assert wynik_pl['cechy']['etap'] == 2
+
+    atrapa_pipeline.ustaw_etap(
+        'sprzedajacy',
+        chunki=[chunk('sprzedaz', score=1.0)],
+        tekst='I do not have information about your specific case, however the standard term is 14 days [1].',
+        cytaty=cytaty,
+        sedzia=True,
+    )
+    monkeypatch.setitem(pipeline.IDF_DANE, 'en', ({'return': 1.0}, 1.0, True))
+    wynik_en = pipeline.run('some return question', strona='kupujacy',
+                            bez_korekty=True, sedzia=True, lang='en', etap2=True)
+    assert wynik_en.get('powod_odmowy') is None
+    assert wynik_en['agent'] == 'sprzedaz'
+    assert wynik_en['cechy']['etap'] == 2
+
+
+def test_kontrast_wylacznie_z_odeslaniem_do_obslugi_odrzucony(monkeypatch, atrapa_pipeline):
+    cytaty = [{'n': 1, 'url': 'https://allegro.pl/pomoc/artykul', 'tytul': 'Artykul'}]
+    atrapa_pipeline.ustaw_etap(
+        'kupujacy',
+        tekst='Nie mam informacji na ten temat, ale skontaktuj się z obsługą Allegro [1].',
+        cytaty=cytaty,
+    )
+    monkeypatch.setattr(pipeline, 'pokrycie_idf', lambda tekst, chunks, lang: 1.0)
+    wynik = pipeline.run('jakies pytanie o konto', strona='kupujacy',
+                         bez_korekty=True, sedzia=False, lang='pl',
+                         etap2=False, warstwa_ogolna=False)
+    assert wynik['powod_odmowy'] == 'model_nie_wie'
+
+
+def test_odmowa_z_cytatem_i_spojnikiem_przed_fraza_odmowy_odrzucona():
+    cytaty = [{'n': 1, 'url': 'https://allegro.pl/pomoc/artykul', 'tytul': 'Artykul'}]
+    for tekst, lang in (
+        ('Przepraszam, ale nie mam wystarczających informacji na ten temat [1].', 'pl'),
+        ('Niestety, ale nie znalazłem w materiałach odpowiedzi na to pytanie [1].', 'pl'),
+        ("Sorry, but I don't have information about that [1].", 'en'),
+        ('Your question is about shipping. However, I do not have information in the context [1].', 'en'),
+    ):
+        assert pipeline.odmowa_model_nie_wie({'tekst': tekst, 'cytaty': cytaty}, lang) is True, tekst
+
+
+def test_zastrzezenie_z_kontrastem_i_odeslaniem_w_jednym_zdaniu_przepuszczone():
+    cytaty = [{'n': 1, 'url': 'https://allegro.pl/pomoc/artykul', 'tytul': 'Artykul'}]
+    tekst_pl = ('Nie mam informacji o Twoim zamówieniu, ale standardowy termin zwrotu to 14 dni, '
+                'a w razie problemów skontaktuj się z obsługą Allegro [1].')
+    tekst_en = ('I do not have information about your order, but the standard return period is 14 days, '
+                'and if needed please contact Allegro support [1].')
+    assert pipeline.odmowa_model_nie_wie({'tekst': tekst_pl, 'cytaty': cytaty}, 'pl') is False
+    assert pipeline.odmowa_model_nie_wie({'tekst': tekst_en, 'cytaty': cytaty}, 'en') is False
+
+
+def test_odmowa_z_cytatem_i_rozbudowanym_odeslaniem_po_spojniku_odrzucona():
+    cytaty = [{'n': 1, 'url': 'https://allegro.pl/pomoc/artykul', 'tytul': 'Artykul'}]
+    for tekst, lang in (
+        ('Nie mam informacji na ten temat, ale w tej sprawie skontaktuj się z obsługą Allegro [1].', 'pl'),
+        ('Nie mam informacji na ten temat, ale skontaktuj się z obsługą Allegro, aby uzyskać pomoc [1].', 'pl'),
+        ("I don't have information about that, but in this case please contact Allegro support [1].", 'en'),
+    ):
+        assert pipeline.odmowa_model_nie_wie({'tekst': tekst, 'cytaty': cytaty}, lang) is True, tekst

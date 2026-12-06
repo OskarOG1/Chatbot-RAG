@@ -61,3 +61,43 @@ def test_wektory_siedza_na_swoich_chunkach():
             assert na_swoim > najlepszy_obcy, (
                 f'chunk {pozycja} pasuje do cudzego wiersza lepiej niz do swojego '
                 f'({na_swoim:.3f} <= {najlepszy_obcy:.3f})')
+
+
+WEKTORY_GPU = Path(__file__).resolve().parent.parent / 'Pomiary' / 'outputs' / 'wektory_gpu' / 'embeddings.npy'
+
+
+def test_wektory_przeliczone_transformers5_siedza_na_swoich_chunkach():
+    import json
+
+    if not WEKTORY_GPU.exists():
+        pytest.skip('brak Pomiary/outputs/wektory_gpu/embeddings.npy, test diagnostyczny pominiety')
+
+    chunki = json.loads(CHUNKS.read_text(encoding='utf-8'))
+    macierz = np.load(WEKTORY_GPU)
+
+    assert macierz.shape[0] == len(chunki), (
+        f'wektory_gpu/embeddings.npy ma {macierz.shape[0]} wierszy, a chunks.json {len(chunki)} chunkow')
+
+    try:
+        from sentence_transformers import SentenceTransformer
+        model = SentenceTransformer(LANG['pl']['embedder'])
+    except Exception as blad:
+        pytest.skip(f'model embeddingow niedostepny offline: {blad}')
+
+    prefiks = LANG['pl']['passage_prefix']
+    losowy = random.Random(20260830)
+    probka = losowy.sample(range(len(chunki)), k=min(6, len(chunki)))
+
+    teksty = [prefiks + aliasy.tekst_do_retrievalu(chunki[i]) for i in probka]
+    swieze = model.encode(teksty, batch_size=8)
+
+    for pozycja, wektor in zip(probka, swieze):
+        na_swoim = kosinus(wektor, macierz[pozycja])
+        assert na_swoim > 0.97, (
+            f'chunk {pozycja} w wektory_gpu ma podobienstwo {na_swoim:.3f} <= 0.97')
+        inne = [p for p in probka if p != pozycja]
+        if inne:
+            najlepszy_obcy = max(kosinus(wektor, macierz[p]) for p in inne)
+            assert na_swoim > najlepszy_obcy, (
+                f'chunk {pozycja} w wektory_gpu pasuje do cudzego wiersza lepiej niz do swojego '
+                f'({na_swoim:.3f} <= {najlepszy_obcy:.3f})')

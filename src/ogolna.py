@@ -11,7 +11,7 @@ NAGLOWEK_MD = re.compile(r'(?m)^[ \t]*#{1,6}[ \t]*')
 ZNACZNIK_CZATU = re.compile(r'<\|.*?\|>')
 
 WZORCE_KONKRETOW = (
-    re.compile(r'\d+(?:[.,]\d+)?\s*(?:zl|pln|gr|eur|usd|%|proc)\b'),
+    re.compile(r'\d+(?:[.,]\d+)?\s*(?:%|(?:zl|pln|gr|eur|usd|proc)\b)'),
     re.compile(r'\b\d{1,3}\s*(?:dni|dzien|dnia|godz|godzin|godziny|godzinach|tygodni|tygodnie|'
                r'tygodnia|miesiac|miesiace|miesiecy|miesiacu|rok|roku|lat|lata|roboczych|'
                r'day|days|hour|hours|week|weeks|month|months|year|years|business)\b'),

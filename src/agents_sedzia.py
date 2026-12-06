@@ -1,5 +1,6 @@
 from lang_config import LANG
 from agents_core import (PROMPTY, czat, context, skroc_tekst, KATEGORIE_MAIL,
+                         MODEL_DOMYSLNY, MODEL_FALLBACK,
                          SEDZIA_TIMEOUT, SEDZIA_ZNAKOW, ROUTER_MAX_TOKENS)
 import re
 
@@ -18,9 +19,12 @@ def czy_kontekst_odpowiada(query: str, chunks: list, bielik_model: str | None = 
             f"{p['sedzia_pytanie_label']}: {query}\n\n{p['sedzia_pytanie']}"
         )},
     ]
+    model = bielik_model or LANG[lang]['sedzia_model']
+    zapasowy = MODEL_DOMYSLNY if model == MODEL_FALLBACK else MODEL_FALLBACK
     try:
-        odp = czat(bielik_model or LANG[lang]['sedzia_model'], wiadomosci,
+        odp = czat(model, wiadomosci,
                    limit_czasu=SEDZIA_TIMEOUT,
+                   model_zapasowy=zapasowy,
                    stop=['\n', f"{p['pytanie_label']}:"], max_tokens=12)
     except Exception as e:
         print(f'sedzia kontekstu niedostepny ({type(e).__name__}: {e}), przepuszczam dalej',
@@ -46,8 +50,11 @@ def sedzia_kategoria_mail(history: list[dict], chunks: list, lang: str = 'pl') -
             f"{p['rozmowa_label']}:\n{rozmowa}\n\n{p['router_pytanie']}"
         )},
     ]
+    model = LANG[lang]['router_model']
+    zapasowy = MODEL_DOMYSLNY if model == MODEL_FALLBACK else MODEL_FALLBACK
     try:
-        odp = czat(LANG[lang]['router_model'], wiadomosci, limit_czasu=SEDZIA_TIMEOUT,
+        odp = czat(model, wiadomosci, limit_czasu=SEDZIA_TIMEOUT,
+                   model_zapasowy=zapasowy,
                    stop=['\n'], max_tokens=ROUTER_MAX_TOKENS)
     except Exception as e:
         print(f'router kategorii maila niedostepny ({type(e).__name__}: {e})', flush=True)

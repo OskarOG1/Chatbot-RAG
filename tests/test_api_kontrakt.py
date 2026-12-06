@@ -88,6 +88,24 @@ def test_cache_klucz_rozroznia_strona():
     assert klucz_a != klucz_b
 
 
+def test_cache_klucz_normalizuje_auto_i_rozroznia_strona_jawna(monkeypatch):
+    monkeypatch.setattr(api, 'corpus_stamp', lambda lang: 1)
+    assert api.cache_klucz('pl', 'jak zmienic haslo', 'auto') == api.cache_klucz(
+        'pl', 'jak zmienic haslo', 'kupujacy', False)
+    assert api.cache_klucz('pl', 'jak zmienic haslo', 'auto', True) == api.cache_klucz(
+        'pl', 'jak zmienic haslo', 'kupujacy', False)
+    assert api.cache_klucz('pl', 'jak zmienic haslo', 'kupujacy', False) != api.cache_klucz(
+        'pl', 'jak zmienic haslo', 'kupujacy', True)
+    assert api.cache_klucz('pl', 'jak zmienic haslo', 'sprzedajacy', False) != api.cache_klucz(
+        'pl', 'jak zmienic haslo', 'sprzedajacy', True)
+
+
+def test_chat_request_domyslnie_ma_auto_i_jawna_false():
+    req = api.ChatRequest(message='jak zmienic haslo')
+    assert req.strona == 'auto'
+    assert req.strona_jawna is False
+
+
 def test_cache_klucz_reaguje_na_corpus_stamp(monkeypatch):
     monkeypatch.setattr(api, 'corpus_stamp', lambda lang: 111)
     klucz_a = api.cache_klucz('pl', 'jak zmienic haslo', 'kupujacy')
@@ -377,3 +395,40 @@ def test_chat_stream_krok_przed_wynikiem_i_jeden_komunikat_o_stronie(monkeypatch
     assert oczekiwane_sprzedajacy in kroki
     assert oczekiwane_kupujacy not in kroki
     assert kroki.count(oczekiwane_sprzedajacy) == 1
+
+
+def test_chat_i_stream_przekazuja_strona_jawna(client, monkeypatch):
+    wywolania_run = []
+    wywolania_stream = []
+
+    def atrapa_run(*args, **kwargs):
+        wywolania_run.append(kwargs)
+        return {'agent': 'konto', 'answer': 'ok', 'sources': [], 'citations': []}
+
+    def atrapa_stream(*args, **kwargs):
+        wywolania_stream.append(kwargs)
+        yield {'typ': 'wynik', 'dane': {'agent': 'konto', 'answer': 'ok', 'sources': [], 'citations': []}}
+
+    monkeypatch.setattr(api, 'corpus_stamp', lambda lang: 1)
+    monkeypatch.setattr(api, 'run', atrapa_run)
+    monkeypatch.setattr(api, 'run_stream', atrapa_stream)
+
+    odp_auto = client.post('/chat', json={'message': 'jak zmienic haslo', 'lang': 'pl'})
+    assert odp_auto.status_code == 200
+    assert wywolania_run[-1]['strona'] == 'auto'
+    assert wywolania_run[-1]['strona_jawna'] is False
+
+    odp_jawna = client.post('/chat', json={
+        'message': 'jak zmienic haslo', 'lang': 'pl', 'strona': 'kupujacy', 'strona_jawna': True,
+    })
+    assert odp_jawna.status_code == 200
+    assert len(wywolania_run) == 2
+    assert wywolania_run[-1]['strona'] == 'kupujacy'
+    assert wywolania_run[-1]['strona_jawna'] is True
+
+    odp_stream = client.post('/chat/stream', json={
+        'message': 'jak zmienic haslo', 'lang': 'pl', 'strona': 'sprzedajacy', 'strona_jawna': True,
+    })
+    assert odp_stream.status_code == 200
+    assert wywolania_stream[-1]['strona'] == 'sprzedajacy'
+    assert wywolania_stream[-1]['strona_jawna'] is True

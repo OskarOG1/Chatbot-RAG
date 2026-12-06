@@ -94,7 +94,7 @@ export function jezykStartowy(): Lang {
 export function wczytajStrone(): Strona | null {
   try {
     const zapis = localStorage.getItem(STRONA_KEY);
-    return zapis === 'kupujacy' || zapis === 'sprzedajacy' ? zapis : null;
+    return zapis === 'auto' || zapis === 'kupujacy' || zapis === 'sprzedajacy' ? zapis : null;
   } catch {
     return null;
   }

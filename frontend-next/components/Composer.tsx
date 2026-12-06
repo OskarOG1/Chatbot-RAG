@@ -18,6 +18,7 @@ interface Props {
   sendLabel: string;
   disabled: boolean;
   strona: Strona;
+  sideAutoLabel: string;
   sideBuyingLabel: string;
   sideSellingLabel: string;
   onChange: (v: string) => void;
@@ -33,6 +34,7 @@ export default function Composer({
   sendLabel,
   disabled,
   strona,
+  sideAutoLabel,
   sideBuyingLabel,
   sideSellingLabel,
   onChange,
@@ -152,6 +154,7 @@ export default function Composer({
         )}
         <StronaPrzelacznik
           strona={strona}
+          sideAutoLabel={sideAutoLabel}
           sideBuyingLabel={sideBuyingLabel}
           sideSellingLabel={sideSellingLabel}
           pelnaSzerokosc={waski}
@@ -190,6 +193,7 @@ export default function Composer({
 
 interface PrzelacznikProps {
   strona: Strona;
+  sideAutoLabel: string;
   sideBuyingLabel: string;
   sideSellingLabel: string;
   pelnaSzerokosc: boolean;
@@ -197,14 +201,24 @@ interface PrzelacznikProps {
   onSetStrona: (strona: Strona) => void;
 }
 
-function StronaPrzelacznik({ strona, sideBuyingLabel, sideSellingLabel, pelnaSzerokosc, etykieta, onSetStrona }: PrzelacznikProps) {
+function StronaPrzelacznik({
+  strona,
+  sideAutoLabel,
+  sideBuyingLabel,
+  sideSellingLabel,
+  pelnaSzerokosc,
+  etykieta,
+  onSetStrona,
+}: PrzelacznikProps) {
   const th = useTheme();
   const [hover, setHover] = useState<Strona | null>(null);
   const segmenty: Array<{ klucz: Strona; etykieta: string }> = [
+    { klucz: 'auto', etykieta: sideAutoLabel },
     { klucz: 'kupujacy', etykieta: sideBuyingLabel },
     { klucz: 'sprzedajacy', etykieta: sideSellingLabel },
   ];
-  const aktywnyIndeks = segmenty.findIndex((s) => s.klucz === strona);
+  const indeks = segmenty.findIndex((s) => s.klucz === strona);
+  const aktywnyIndeks = indeks >= 0 ? indeks : 0;
 
   return (
     <div
@@ -213,7 +227,7 @@ function StronaPrzelacznik({ strona, sideBuyingLabel, sideSellingLabel, pelnaSze
       style={{
         position: 'relative',
         display: 'grid',
-        gridTemplateColumns: 'repeat(2, minmax(104px, 1fr))',
+        gridTemplateColumns: pelnaSzerokosc ? 'repeat(3, minmax(0, 1fr))' : 'repeat(3, minmax(84px, 1fr))',
         width: pelnaSzerokosc ? '100%' : undefined,
         height: WYSOKOSC,
         boxSizing: 'border-box',
@@ -231,7 +245,7 @@ function StronaPrzelacznik({ strona, sideBuyingLabel, sideSellingLabel, pelnaSze
           top: 3,
           bottom: 3,
           left: 3,
-          width: 'calc((100% - 6px) / 2)',
+          width: 'calc((100% - 6px) / 3)',
           borderRadius: PROMIEN,
           background: AKCENT_GRADIENT,
           boxShadow: '0 1px 2px rgba(160, 50, 0, 0.30)',
@@ -248,7 +262,7 @@ function StronaPrzelacznik({ strona, sideBuyingLabel, sideSellingLabel, pelnaSze
           onClick={() => onSetStrona(s.klucz)}
           onMouseEnter={() => setHover(s.klucz)}
           onMouseLeave={() => setHover(null)}
-          style={segBtn(th, strona === s.klucz, hover === s.klucz)}
+          style={segBtn(th, strona === s.klucz, hover === s.klucz, pelnaSzerokosc)}
         >
           {s.etykieta}
         </button>
@@ -257,15 +271,16 @@ function StronaPrzelacznik({ strona, sideBuyingLabel, sideSellingLabel, pelnaSze
   );
 }
 
-function segBtn(th: ReturnType<typeof useTheme>, akcent: boolean, hover: boolean): CSSProperties {
+function segBtn(th: ReturnType<typeof useTheme>, akcent: boolean, hover: boolean, waski: boolean): CSSProperties {
   return {
     position: 'relative',
     zIndex: 1,
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',
+    minWidth: 0,
     height: '100%',
-    padding: '0 14px',
+    padding: waski ? '0 8px' : '0 12px',
     border: 'none',
     background: 'transparent',
     borderRadius: PROMIEN,

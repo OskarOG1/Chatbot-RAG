@@ -390,13 +390,33 @@ def test_wolny_sedzia_nie_trzyma_krotkiej_odpowiedzi(monkeypatch, atrapa_pipelin
     assert reszta[-1]['dane']['cechy']['sedzia_ok'] is True
 
 
-def test_nie_po_zwolnieniu_czasem_czeka_dluzej_niz_limit_koncowy(monkeypatch, atrapa_pipeline):
-    monkeypatch.setattr(pipeline, 'SEDZIA_BUFOR_CZAS', 0.02)
+def test_po_zwolnieniu_czasem_respektuje_limit_koncowy(monkeypatch, atrapa_pipeline):
+    monkeypatch.setattr(pipeline, 'SEDZIA_BUFOR_CZAS', 0.01)
     monkeypatch.setattr(pipeline, 'SEDZIA_CZEKANIE_KONCOWE', 0.01)
     monkeypatch.setattr(pipeline, 'pokrycie_idf', lambda tekst, chunks, lang: 1.0)
     agent = atrapa_pipeline.ustaw_etap('kupujacy', tekst='Odpowiedz.', sedzia=False)
     atrapa_pipeline.tokeny[agent] = ['a ', 'b ', 'c ']
     podmien_wolnego_sedziego(monkeypatch, atrapa_pipeline, opoznienie=0.3)
+    start = time.monotonic()
+    zdarzenia = list(pipeline.run_stream('jakies pytanie o konto', strona='kupujacy',
+                                          bez_korekty=True, sedzia=True, lang='pl',
+                                          warstwa_ogolna=False, etap2=False))
+    czas_s = time.monotonic() - start
+    typy = [z['typ'] for z in zdarzenia]
+    assert czas_s < 0.25
+    assert typy.count('token') == 3
+    assert 'reset' not in typy
+    assert not zdarzenia[-1]['dane'].get('powod_odmowy')
+    assert 'sedzia' in zdarzenia[-1]['dane']['bramki_pominiete']
+
+
+def test_odmowa_w_limicie_koncowym_po_buforze_czasowym_wysyla_reset(monkeypatch, atrapa_pipeline):
+    monkeypatch.setattr(pipeline, 'SEDZIA_BUFOR_CZAS', 0.01)
+    monkeypatch.setattr(pipeline, 'SEDZIA_CZEKANIE_KONCOWE', 0.5)
+    monkeypatch.setattr(pipeline, 'pokrycie_idf', lambda tekst, chunks, lang: 1.0)
+    agent = atrapa_pipeline.ustaw_etap('kupujacy', tekst='Odpowiedz.', sedzia=False)
+    atrapa_pipeline.tokeny[agent] = ['a ', 'b ', 'c ']
+    podmien_wolnego_sedziego(monkeypatch, atrapa_pipeline, opoznienie=0.08)
     zdarzenia = list(pipeline.run_stream('jakies pytanie o konto', strona='kupujacy',
                                           bez_korekty=True, sedzia=True, lang='pl',
                                           warstwa_ogolna=False, etap2=False))

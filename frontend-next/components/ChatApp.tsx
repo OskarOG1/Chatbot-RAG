@@ -96,7 +96,7 @@ function stanPoczatkowy(): { threads: Thread[]; activeId: string } {
 
 export default function ChatApp() {
   const [lang, setLangState] = useState<Lang>(jezykStartowy);
-  const [strona, setStronaState] = useState<Strona>(() => wczytajStrone() ?? 'kupujacy');
+  const [strona, setStronaState] = useState<Strona>(() => wczytajStrone() ?? 'auto');
   const [themeName, setThemeName] = useState<ThemeName>('light');
   const [seed] = useState(stanPoczatkowy);
   const [threads, setThreads] = useState<Thread[]>(seed.threads);
@@ -531,7 +531,7 @@ export default function ChatApp() {
           odpowiedz: msg.content,
           sekcja: msg.sekcja ?? null,
           lang,
-          strona,
+          strona: strona === 'auto' ? null : strona,
         }),
       });
       if (!res.ok) {
@@ -553,7 +553,12 @@ export default function ChatApp() {
       const res = await fetch('/api/zgloszenie', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id_zapytania: msg.idZapytania, email, lang, strona }),
+        body: JSON.stringify({
+          id_zapytania: msg.idZapytania,
+          email,
+          lang,
+          strona: strona === 'auto' ? null : strona,
+        }),
       });
       if (res.status === 409) return 'konflikt';
       if (res.status === 429) return 'limit';
@@ -889,11 +894,12 @@ export default function ChatApp() {
               <Composer
                 value={draft}
                 placeholder={t.placeholder}
-                hint={strona === 'kupujacy' ? t.hintBuying : t.hintSelling}
+                hint={strona === 'auto' ? t.hintAuto : strona === 'kupujacy' ? t.hintBuying : t.hintSelling}
                 enterHint={t.enterHint}
                 sendLabel={t.sendShort}
                 disabled={pokazTyping}
                 strona={strona}
+                sideAutoLabel={t.sideAuto}
                 sideBuyingLabel={t.sideBuying}
                 sideSellingLabel={t.sideSelling}
                 onChange={setDraft}
