@@ -146,8 +146,12 @@ def cache_zdatny(request: 'ChatRequest') -> bool:
     return not request.history and not request.agent_poprzedni
 
 
-def cache_klucz(lang: str, message: str, strona: str) -> tuple:
-    return (lang, normalizuj(message), corpus_stamp(lang), strona)
+def cache_klucz(lang: str, message: str, strona: str, strona_jawna: bool = False) -> tuple:
+    if strona not in ('kupujacy', 'sprzedajacy'):
+        strona_norm, jawna_norm = 'kupujacy', False
+    else:
+        strona_norm, jawna_norm = strona, bool(strona_jawna)
+    return (lang, normalizuj(message), corpus_stamp(lang), strona_norm, jawna_norm)
 
 
 def cache_pobierz(klucz: tuple) -> dict | None:
@@ -539,7 +543,8 @@ class ChatRequest(BaseModel):
     history: list[Wiadomosc] = Field(default=[], max_length=MAX_WPISOW_HISTORII)
     agent_poprzedni: str | None = Field(default=None, max_length=32)
     lang: Literal['pl', 'en'] | None = None
-    strona: Literal['kupujacy', 'sprzedajacy'] = 'kupujacy'
+    strona: Literal['auto', 'kupujacy', 'sprzedajacy'] = 'auto'
+    strona_jawna: bool = False
 
 class Cytat(BaseModel):
    n: int
@@ -627,7 +632,7 @@ def chat(request: ChatRequest, http_request: Request):
     id_zapytania = secrets.token_hex(8)
     try:
         uzyj_cache = cache_zdatny(request)
-        klucz = cache_klucz(lang, request.message, request.strona) if uzyj_cache else None
+        klucz = cache_klucz(lang, request.message, request.strona, request.strona_jawna) if uzyj_cache else None
         wynik = cache_pobierz(klucz) if klucz else None
         cache_hit = wynik is not None
         zuzycie = None
@@ -635,7 +640,7 @@ def chat(request: ChatRequest, http_request: Request):
             wynik = run(request.message,
                         history=[w.model_dump() for w in request.history],
                         agent_poprzedni=request.agent_poprzedni,
-                        lang=lang, strona=strona)
+                        lang=lang, strona=strona, strona_jawna=request.strona_jawna)
             zuzycie = koszty.podsumowanie()
             if klucz:
                 cache_zapisz(klucz, wynik)
@@ -666,7 +671,7 @@ def chat_stream(request: ChatRequest, http_request: Request):
         trafienie = False
         try:
             uzyj_cache = cache_zdatny(request)
-            klucz = cache_klucz(lang, request.message, request.strona) if uzyj_cache else None
+            klucz = cache_klucz(lang, request.message, request.strona, request.strona_jawna) if uzyj_cache else None
             cached = cache_pobierz(klucz) if klucz else None
             if cached is not None:
                 wynik = cached
@@ -680,7 +685,7 @@ def chat_stream(request: ChatRequest, http_request: Request):
             for ev in run_stream(request.message,
                                  history=[w.model_dump() for w in request.history],
                                  agent_poprzedni=request.agent_poprzedni,
-                                 lang=lang, strona=strona):
+                                 lang=lang, strona=strona, strona_jawna=request.strona_jawna):
                 if ev['typ'] == 'wynik':
                     wynik = ev['dane']
                     dane_wysylki = {k: v for k, v in wynik.items() if k != 'cechy'}

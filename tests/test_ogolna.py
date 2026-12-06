@@ -39,6 +39,18 @@ def test_konkrety_link_niepuste():
     assert ogolna.konkrety('Sprawdź szczegóły na http://example.com') != []
 
 
+def test_konkrety_procent_ze_znakiem_i_interpunkcja():
+    assert ogolna.konkrety('23%') == ['23%']
+    assert ogolna.konkrety('23%.') == ['23%']
+    assert ogolna.konkrety('Koszt to 23% ceny.') == ['23%']
+    assert ogolna.konkrety('12,5 %') == ['12,5 %']
+
+
+def test_konkrety_procent_bez_dopasowania():
+    assert ogolna.konkrety('23 procent') == []
+    assert ogolna.konkrety('brak procentu') == []
+
+
 # Grupa C: oczysc, skroc_do_zdan
 
 

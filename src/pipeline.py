@@ -32,7 +32,7 @@ class ModeleLeniwe(dict):
 
 
 MODELE = ModeleLeniwe()
-OKNO_HISTORII = 3
+OKNO_HISTORII = 6
 OKNO_JAWNEJ_ODMOWY = 160
 DLUGOSC_SHINGLA_WYCIEKU = int(os.getenv('DLUGOSC_SHINGLA_WYCIEKU', '6'))
 MIN_TRAFIEN_WYCIEKU = int(os.getenv('MIN_TRAFIEN_WYCIEKU', '2'))
@@ -247,9 +247,94 @@ def wzorce_odmowy(lang: str, klucz: str) -> tuple:
                        tuple(normalizacja(w) for w in LANG[lang]['wtracenia_odmowy']))
 
 
+CYTATY_WZORZEC = re.compile(r'\[\d+\]')
+ZDANIA_WZORZEC = re.compile(r'(?<=[.!?])\s+|\n+')
+ODESLANIE_WZORCE = {
+    'pl': re.compile(
+        r'\b(?:skontaktuj\s+sie|skontaktowac\s+sie|kontakt\w*\s+z\s+obsluga|'
+        r'prosz\w*\s+o\s+kontakt|odsylam\s+do\s+obslugi|napisz\s+do\s+obslugi|'
+        r'obsluga\s+allegro|obslugi\s+allegro)\b'
+    ),
+    'en': re.compile(
+        r'\b(?:contact\s+(?:allegro\s+)?support|contact\s+customer\s+service|'
+        r'reach\s+out\s+to\s+(?:allegro\s+)?support|write\s+to\s+support|'
+        r'allegro\s+support)\b'
+    ),
+}
+PARAFRAZA_WZORCE = {
+    'pl': re.compile(r'^(?:rozumiem\s+to\s+jako|twoje\s+pytanie\s+dotyczy)\b'),
+    'en': re.compile(r'^(?:i\s+understand\s+this\s+as|your\s+question\s+is\s+about)\b'),
+}
+KONTRAST_WZORCE = {
+    'pl': re.compile(
+        r'\b(?:ale|jednak|natomiast|z\s+kolei|mimo\s+to|choc|chociaz|'
+        r'zgodnie\s+z|wedlug|dostepne\s+materialy|w\s+dostepnych\s+materialach|'
+        r'artykul\s+(?:mowi|wskazuje|opisuje))\b'
+    ),
+    'en': re.compile(
+        r'\b(?:but|however|although|though|while|whereas|instead|nevertheless|'
+        r'according\s+to|available\s+materials|in\s+the\s+available\s+materials|'
+        r'the\s+article\s+(?:states|explains|describes))\b'
+    ),
+}
+
+
 def model_nie_wie(tekst: str, lang: str = 'pl') -> bool:
     tekst = normalizacja(tekst.replace('’', "'"))
     return any(wzorzec.search(tekst) for wzorzec in wzorce_odmowy(lang, 'nie_wiem_zwroty'))
+
+
+def zdania_odpowiedzi(tekst: str) -> list[str]:
+    oczyszczony = CYTATY_WZORZEC.sub('', tekst)
+    return [czesc.strip() for czesc in ZDANIA_WZORZEC.split(oczyszczony) if czesc.strip()]
+
+
+def czy_odeslanie_do_obslugi(zdanie: str, lang: str) -> bool:
+    norm = normalizacja(zdanie.replace('’', "'"))
+    wzorzec = ODESLANIE_WZORCE.get(lang, ODESLANIE_WZORCE['pl'])
+    return bool(wzorzec.search(norm))
+
+
+def czy_parafraza_pytania(zdanie: str, lang: str) -> bool:
+    norm = normalizacja(zdanie.replace('’', "'"))
+    wzorzec = PARAFRAZA_WZORCE.get(lang, PARAFRAZA_WZORCE['pl'])
+    return bool(wzorzec.search(norm))
+
+
+def ma_kontrast_tresciowy(zdanie: str, lang: str) -> bool:
+    norm = normalizacja(zdanie.replace('’', "'"))
+    wzorzec = KONTRAST_WZORCE.get(lang, KONTRAST_WZORCE['pl'])
+    odeslanie_wzorzec = ODESLANIE_WZORCE.get(lang, ODESLANIE_WZORCE['pl'])
+    for dopasowanie in wzorzec.finditer(norm):
+        reszta = norm[dopasowanie.end():].strip(' ,.;:-')
+        if len(reszta.split()) < 3:
+            continue
+        if model_nie_wie(reszta, lang):
+            continue
+        if czy_odeslanie_do_obslugi(reszta, lang) and len(odeslanie_wzorzec.sub('', reszta).split()) < 6:
+            continue
+        return True
+    return False
+
+
+def odmowa_model_nie_wie(odpowiedz: dict, lang: str = 'pl') -> bool:
+    tekst = odpowiedz.get('tekst') or ''
+    if not model_nie_wie(tekst, lang):
+        return False
+    if not odpowiedz.get('cytaty'):
+        return True
+    for zdanie in zdania_odpowiedzi(tekst):
+        if czy_parafraza_pytania(zdanie, lang):
+            continue
+        if model_nie_wie(zdanie, lang):
+            if ma_kontrast_tresciowy(zdanie, lang):
+                return False
+            continue
+        if czy_odeslanie_do_obslugi(zdanie, lang):
+            continue
+        if len(normalizacja(zdanie).split()) >= 3:
+            return False
+    return True
 
 
 def jawna_odmowa_na_starcie(tekst: str, lang: str = 'pl') -> bool:
@@ -326,11 +411,12 @@ def zadanie_sedziego(stan: dict, zapytanie_ret: str, chunks: list, bielik_model:
 
 def probuj_sekcje(zapytanie_ret: str, query_emb, strona: str, query: str, history: list[dict],
                    bielik_model: str | None, sedzia: bool | None, lang: str, cfg: dict,
-                   styl: str | None = None):
+                   styl: str | None = None, strona_jawna: bool = False):
     rejestr = {}
     try:
         yield from sekcja_z_bramkami(zapytanie_ret, query_emb, strona, query, history,
-                                      bielik_model, sedzia, lang, cfg, rejestr, styl)
+                                      bielik_model, sedzia, lang, cfg, rejestr, styl,
+                                      strona_jawna=strona_jawna)
     finally:
         zadanie = rejestr.get('werdykt')
         if zadanie is not None:
@@ -339,7 +425,7 @@ def probuj_sekcje(zapytanie_ret: str, query_emb, strona: str, query: str, histor
 
 def sekcja_z_bramkami(zapytanie_ret: str, query_emb, strona: str, query: str, history: list[dict],
                        bielik_model: str | None, sedzia: bool | None, lang: str, cfg: dict,
-                       rejestr: dict, styl: str | None = None):
+                       rejestr: dict, styl: str | None = None, strona_jawna: bool = False):
     def krok(t):
         return {'typ': 'krok', 'tekst': t}
     def rezultat(d):
@@ -352,7 +438,8 @@ def sekcja_z_bramkami(zapytanie_ret: str, query_emb, strona: str, query: str, hi
 
     wyniki = search_reranked_multi(zapytanie_ret, query_emb, strony.agenci_wszystkich_stron(),
                                     k=None, k_surowe=K_SUROWE_SEKCJI, lang=lang)
-    strona_wybrana, chunks, przewaga = strony.rozstrzygnij(wyniki, strona, K_CHUNKOW_SEKCJI)
+    strona_wybrana, chunks, przewaga = strony.rozstrzygnij(
+        wyniki, strona, K_CHUNKOW_SEKCJI, zablokowana=strona_jawna)
     chunks = przytnij_kontekst(chunks)
     cechy['strona_wybrana'] = strona_wybrana
     cechy['przewaga_sekcji'] = przewaga
@@ -388,7 +475,6 @@ def sekcja_z_bramkami(zapytanie_ret: str, query_emb, strona: str, query: str, hi
     przepuszczone = werdykt is None
     optymistycznie = False
     bufor_od = None
-    limit_koncowy = SEDZIA_CZEKANIE_KONCOWE
 
     def zostalo_bufora():
         return max(0.0, bufor_od + SEDZIA_BUFOR_CZAS - time.monotonic())
@@ -444,10 +530,7 @@ def sekcja_z_bramkami(zapytanie_ret: str, query_emb, strona: str, query: str, hi
             bufor.append(ev)
             decyzja = werdykt_sedziego(czekaj=False)
             if decyzja is None:
-                pelny = len(bufor) >= SEDZIA_BUFOR_MAX
-                if pelny or zostalo_bufora() == 0:
-                    if not pelny:
-                        limit_koncowy = SEDZIA_CZEKANIE
+                if len(bufor) >= SEDZIA_BUFOR_MAX or zostalo_bufora() == 0:
                     optymistycznie = True
                     przepuszczone = True
                     for zbuforowany in bufor:
@@ -471,7 +554,6 @@ def sekcja_z_bramkami(zapytanie_ret: str, query_emb, strona: str, query: str, hi
         if not werdykt.done():
             optymistycznie = True
             przepuszczone = True
-            limit_koncowy = SEDZIA_CZEKANIE
             yield from bufor
             bufor.clear()
 
@@ -484,7 +566,7 @@ def sekcja_z_bramkami(zapytanie_ret: str, query_emb, strona: str, query: str, hi
         for zbuforowany in bufor:
             yield zbuforowany
     elif optymistycznie:
-        werdykt_pozytywny = werdykt_sedziego(czekaj=True, limit=limit_koncowy)
+        werdykt_pozytywny = werdykt_sedziego(czekaj=True, limit=SEDZIA_CZEKANIE_KONCOWE)
         if not werdykt_pozytywny:
             yield odmowa_sedziego(przerwano=False, tokeny_wyslane=licznik_tokenow)
             return
@@ -514,15 +596,15 @@ def sekcja_z_bramkami(zapytanie_ret: str, query_emb, strona: str, query: str, hi
                                                 'wyniki': wyniki}}
             return
 
-    if not odpowiedz['cytaty'] and model_nie_wie(odpowiedz['tekst'], lang):
-        yield {'typ': 'rezultat', 'dane': {'powod_odmowy': 'model_nie_wie',
-                                            'bramki_pominiete': bramki_pominiete, 'cechy': cechy,
-                                            'wyniki': wyniki}}
-        return
-
     if jawna_odmowa_na_starcie(odpowiedz['tekst'], lang):
         yield {'typ': 'rezultat', 'dane': {'powod_odmowy': 'jawna_odmowa',
                                             'bramki_pominiete': bramki_pominiete, 'cechy': cechy}}
+        return
+
+    if odmowa_model_nie_wie(odpowiedz, lang):
+        yield {'typ': 'rezultat', 'dane': {'powod_odmowy': 'model_nie_wie',
+                                            'bramki_pominiete': bramki_pominiete, 'cechy': cechy,
+                                            'wyniki': wyniki}}
         return
 
     if wyciek_promptu(odpowiedz['tekst'], lang):
@@ -632,12 +714,12 @@ def probuj_druga_sekcje(zapytanie_ret: str, query: str, history: list[dict],
             yield rezultat_odmowy('pokrycie')
             return
 
-    if not odpowiedz['cytaty'] and model_nie_wie(odpowiedz['tekst'], lang):
-        yield rezultat_odmowy('model_nie_wie')
-        return
-
     if jawna_odmowa_na_starcie(odpowiedz['tekst'], lang):
         yield rezultat_odmowy('jawna_odmowa')
+        return
+
+    if odmowa_model_nie_wie(odpowiedz, lang):
+        yield rezultat_odmowy('model_nie_wie')
         return
 
     if wyciek_promptu(odpowiedz['tekst'], lang):
@@ -732,7 +814,7 @@ def run_stream(query:str, bielik_model:str | None=None,
                history:list[dict] | None=None, agent_poprzedni:str | None=None,
                przepisz:bool=False, bez_korekty:bool=False, sedzia:bool | None=None,
                lang:str='pl', strona:str | None=None, warstwa_ogolna:bool | None=None,
-               etap2:bool | None=None):
+               etap2:bool | None=None, strona_jawna:bool=False):
 
     cfg = LANG[lang]
 
@@ -827,12 +909,17 @@ def run_stream(query:str, bielik_model:str | None=None,
 
     yield krok(cfg['kroki']['przeszukuje_baze'])
 
-    strona = strona if strona in strony.STRONY else 'kupujacy'
+    if strona in strony.STRONY:
+        strona_jawna = bool(strona_jawna)
+    else:
+        strona = 'kupujacy'
+        strona_jawna = False
 
     wynik_etapu = None
     wyslane_tokeny = False
     for ev in probuj_sekcje(zapytanie_ret, query_emb, strona, query, history,
-                             bielik_model, sedzia, lang, cfg, styl=styl):
+                             bielik_model, sedzia, lang, cfg, styl=styl,
+                             strona_jawna=strona_jawna):
         if ev['typ'] == 'rezultat':
             wynik_etapu = ev['dane']
         else:
@@ -841,7 +928,8 @@ def run_stream(query:str, bielik_model:str | None=None,
             yield ev
 
     if (wynik_etapu['powod_odmowy'] in POWODY_DRUGA_PROBA
-            and (ETAP2_ON if etap2 is None else etap2)):
+            and (ETAP2_ON if etap2 is None else etap2)
+            and not strona_jawna):
         wynik_drugiej = None
         for ev in probuj_druga_sekcje(zapytanie_ret, query, history, bielik_model,
                                        sedzia, lang, cfg, wynik_etapu, wyslane_tokeny, styl=styl):
@@ -945,11 +1033,11 @@ def run(query:str, bielik_model:str | None=None,
         history:list[dict] | None=None, agent_poprzedni:str | None=None,
         przepisz:bool=False, bez_korekty:bool=False, sedzia:bool | None=None,
         lang:str='pl', strona:str | None=None, warstwa_ogolna:bool | None=None,
-        etap2:bool | None=None) -> dict:
+        etap2:bool | None=None, strona_jawna:bool=False) -> dict:
     dane = {}
     for ev in run_stream(query, bielik_model, history,
                          agent_poprzedni, przepisz, bez_korekty, sedzia, lang, strona,
-                         warstwa_ogolna, etap2):
+                         warstwa_ogolna, etap2, strona_jawna=strona_jawna):
         if ev['typ'] == 'wynik':
             dane = ev['dane']
     return dane

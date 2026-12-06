@@ -26,7 +26,8 @@ def agenci_wszystkich_stron() -> list[str]:
 
 
 def rozstrzygnij(wyniki: list, strona_uzytkownika: str, k: int,
-                 przewaga_min: float | None = None) -> tuple[str, list, float | None]:
+                 przewaga_min: float | None = None,
+                 zablokowana: bool = False) -> tuple[str, list, float | None]:
     if not wyniki:
         return strona_uzytkownika, [], None
     prog = PRZEWAGA_MIN if przewaga_min is None else przewaga_min
@@ -38,7 +39,9 @@ def rozstrzygnij(wyniki: list, strona_uzytkownika: str, k: int,
     ocena_uzytkownika = najlepsze.get(strona_uzytkownika)
     obce = {s: ocena for s, ocena in najlepsze.items() if s != strona_uzytkownika}
     obca_strona = max(obce, key=lambda s: obce[s]) if obce else None
-    if ocena_uzytkownika is None:
+    if zablokowana:
+        wybrana = strona_uzytkownika
+    elif ocena_uzytkownika is None:
         wybrana = obca_strona if obca_strona is not None else strona_uzytkownika
     elif obca_strona is not None and obce[obca_strona] - ocena_uzytkownika > prog:
         wybrana = obca_strona

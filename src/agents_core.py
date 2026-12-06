@@ -51,17 +51,21 @@ def limit_fallbacku(limit_czasu: float | None = None) -> float:
     return (LLM_TIMEOUT if limit_czasu is None else limit_czasu) * FALLBACK_UDZIAL
 
 
-def czat(nazwa: str, wiadomosci: list[dict], limit_czasu: float | None = None, **kwargy):
+def czat(nazwa: str, wiadomosci: list[dict], limit_czasu: float | None = None,
+         model_zapasowy: str | None = None, **kwargy):
+    zapasowy_model = MODEL_FALLBACK if model_zapasowy is None else model_zapasowy
+    if nazwa == zapasowy_model:
+        zapasowy_model = MODEL_DOMYSLNY
     with nowy_klient(limit_czasu, model=nazwa) as k:
         try:
             odp = k.chat.completions.create(model=nazwa, messages=wiadomosci,
                                             stream=False, **kwargy)
         except Exception as e:
-            if nazwa == MODEL_DOMYSLNY:
+            if nazwa == zapasowy_model:
                 raise
             print(f'model {nazwa} niedostepny ({type(e).__name__}: {e}), '
-                  f'fallback na {MODEL_DOMYSLNY}', flush=True)
-            nazwa = MODEL_DOMYSLNY
+                  f'fallback na {zapasowy_model}', flush=True)
+            nazwa = zapasowy_model
             with nowy_klient(limit_fallbacku(limit_czasu), model=nazwa) as zapasowy:
                 odp = zapasowy.chat.completions.create(model=nazwa, messages=wiadomosci,
                                                        stream=False, **kwargy)

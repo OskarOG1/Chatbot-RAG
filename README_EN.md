@@ -19,21 +19,25 @@ The whole chain is written without a RAG framework. The production dependencies 
 | Metric | Result |
 |---|---|
 | Knowledge base | 668 articles, 3828 chunks: PL 354 art. (2386 chunks: 888 buyer, 1498 seller), EN 314 art. (1442 chunks: 641 buyer, 801 seller) |
-| Retrieval accuracy, top 5 | buyer PL **0.700** · seller PL **0.950** · buyer EN **0.760** · seller EN **1.000** |
+| Retrieval accuracy, top 5 (2026-08-26, known-source sets) | buyer PL **0.700** · seller PL **0.950** · buyer EN **0.760** · seller EN **1.000** |
+| Retrieval on 172 real questions (baseline `B`, `Auto` mode with label side) | `cytat` **51/172** · `hit@3` **86/172** · `hit@8` **106/172** |
+| `Auto` vs explicit `Buying`/`Selling` (`strona_jawna`, 172 real questions) | `Auto`: `cytat` **54/172**, `hit@8` **109/172** · explicit matching tab: `cytat` **69/172**, `hit@8` **127/172** |
 | Retrieval after aliases (77 PL questions with a known source) | reaches generation **76/77** · source among the links **62/77** · source ranked first **49/77** · correct section **70/77** |
-| Answered without refusing, full pipeline (GOLDEN, buyer PL, 50 questions) | **49/50** |
-| Expected source present in the answer, full pipeline (GOLDEN, buyer PL, 50 questions) | **40/50** |
-| Answered without refusing, full pipeline (50 real forum questions, no known source) | **40/50** |
+| Answered without refusing, full pipeline (historical reference: Bielik-11B, GOLDEN, buyer PL, 50 questions) | **49/50** |
+| Expected source present in the answer, full pipeline (historical reference: Bielik-11B, GOLDEN, buyer PL, 50 questions) | **40/50** |
+| Answered without refusing, full pipeline (historical reference: Bielik-11B, 50 real forum questions) | **40/50** |
 | False refusals on the coverage gate | PL 0/29 · EN 1/50 |
 | Off-topic questions caught, full chain | PL **25/26** (reranker threshold 17, judge 8) |
-| Unit tests | **686** unit tests, CI on every push and PR |
+| Unit tests | **717** unit tests, CI on every push and PR |
 | Answering model | `MODEL` and `MODEL_EN` in `.env`, apertus 8B by default; a provider prefix routes the call through OpenRouter |
 
-**Where these numbers come from.** The "retrieval accuracy" row is a 2026-08-26 measurement on the path that actually serves traffic: typo correction, embedding, BM25 and FAISS fused by RRF across both sections at once, reranker, side resolution through `strony.rozstrzygnij`. Sets: buyer PL and EN 50 questions each, seller PL 20, seller EN 19, all with a known source (`Pomiary/dane_measure.json` and `RAG/golden_*.json`). The earlier values in this row (buyer PL 0.840) came from a different configuration: one section instead of two and `k_surowe` 20 instead of 6, so they are not comparable and do not mean a regression.
+**Where these numbers come from.** The "retrieval accuracy" row is a historical 2026-08-26 measurement on the path that serves traffic: typo correction, embedding, BM25 and FAISS fused by RRF across both sections at once, reranker, side resolution through `strony.rozstrzygnij`. Sets: buyer PL and EN 50 questions each, seller PL 20, seller EN 19, all with a known source (`Pomiary/dane_measure.json` and `RAG/golden_*.json`). The earlier values in this row (buyer PL 0.840) came from a different configuration: one section instead of two and `k_surowe` 20 instead of 6, so they are not comparable and do not mean a regression.
+
+**172-question real retrieval benchmark.** On the expanded real set (`Pomiary/zestaw_realny.json` 63 + `Pomiary/zestaw_realny_llm.json` 109, 0 zł, `Pomiary/POMIAR_R2_RETRIEVAL.md`, `Pomiary/POMIAR_R3_MIKS_STRON.md`), production baseline `B` (`K=18`, 128 window, `mmarco`) reaches `cytat 51/172`, `hit@3 86/172` and `hit@8 106/172`. A separate A/B measurement distinguishes default `Auto` mode (which keeps cross-section switching enabled for traffic arriving on the default tab) from an explicit click on `Buying` or `Selling` (`strona_jawna=true`): on the matching tab, locking out switches lifts `cytat` from `54/172` to `69/172` and `hit@8` from `109/172` to `127/172` (`p = 0.0001`), without taking hits away from users staying in `Auto`.
 
 **The alias row is a different set.** 77 PL questions (GOLDEN 50, GOLDEN_SELLER 20, GOLDEN_SECURITY 7), measured after situational vocabulary was appended to the retrieval text. Against the state before aliases: source ranked first 49 against 42, source among the links 62 against 59, correct section 70 against 60. Eleven questions gained the right link, zero lost it.
 
-**Known limitation.** Buyer PL and EN accuracy (0.700 and 0.760) stays clearly under the seller figures, because articles on accounts, logging in and GDPR overlap between the buyer and seller sections. On the buyer PL set all six switches to the seller section lost the expected source. Blocking those switches lifts the figure to 0.780, but it takes hits away from a user standing on the other tab, where it then drops to zero (`Pomiary/WYNIK_ZLA_ZAKLADKA.json`). The explicit side switch in the interface closes that gap for a user who knows which side they are on.
+**Known limitation and 3-way switcher.** Buyer PL and EN accuracy (0.700 and 0.760) stays clearly under the seller figures, because articles on accounts, logging in and GDPR overlap between the buyer and seller sections. On the buyer PL set all six switches to the seller section lost the expected source. Blocking those switches lifts the figure to 0.780, but it takes hits away from a user standing on the other tab, where it then drops to zero (`Pomiary/WYNIK_ZLA_ZAKLADKA.json`). The 3-way `Auto` / `Buying` / `Selling` switcher (`strona_jawna`) in the UI and API closes that gap: `Auto` keeps cross-section switching and Stage 2 active, while an explicit `Buying` or `Selling` selection locks the chosen section.
 
 **About the gates.** The "off-topic questions" row measures the whole chain on 26 questions outside the base (`OOD_SPOZA_TEMATU` 19 plus `OOD_ALLEGRO_POZA_BAZA` 7). The remaining 3 questions from `OOD_DO_AUDYTU` were skipped on purpose, because they are reasonable seller questions the base can answer, so letting them through is not an error. How the work splits: the reranker threshold stops 17, the context judge 8, one leaks. False refusals on golden: 4/50.
 
@@ -41,7 +45,7 @@ The whole chain is written without a RAG framework. The production dependencies 
 
 **Accuracy measures retrieval alone, not the answer.** Positions 4 and 5 never once held the expected source on any PL set, so top 3 and top 5 give the same figure.
 
-**The three full pipeline rows were measured on Bielik-11B.** The 49/50, 40/50 and 40/50 figures predate the switch of the answering model and were not repeated. They describe the same chain with a different generating model, so treat them as a reference point, not the current state. GOLDEN has a known source, so both refusal and hit are counted. The 50 real questions are hand sifted Allegro questions from `RAG/pytania_realne.jsonl` (5096 forum entries) with no known source, so only whether the system answered at all is counted: 8 context judge refusals, one each on the reranker gate and on "the model does not know".
+**The three historical full pipeline rows were measured on Bielik-11B.** The 49/50, 40/50 and 40/50 figures predate the switch of the answering model (to `apertus-8b-instruct`) and were not repeated. They describe the same chain with a different generating model, so treat them as a historical reference point, not the current state. GOLDEN has a known source, so both refusal and hit are counted. The 50 real questions are hand sifted Allegro questions from `RAG/pytania_realne.jsonl` (5096 forum entries) with no known source, so only whether the system answered at all is counted: 8 context judge refusals, one each on the reranker gate and on "the model does not know".
 
 ---
 
@@ -53,7 +57,7 @@ flowchart TD
     F --> K["Typo corrector<br/>Damerau and Levenshtein + word frequency threshold"]
     K --> E["mmlw embedding<br/>prefix 'zapytanie: '"]
     E --> H["A single hybrid search across both sections<br/>(strony.agenci_wszystkich_stron: BM25 + FAISS, RRF → 18 candidates per section)"]
-    H --> RR["Reranker: cross-encoder on question/(title + chunk) pairs<br/>128 token window → strony.rozstrzygnij (margin 0.5, top 8 + przytnij_kontekst)"]
+    H --> RR["Reranker: cross-encoder on question/(title + chunk) pairs<br/>128 token window → strony.rozstrzygnij (margin 0.5 in Auto mode, locked when strona_jawna, top 8 + przytnij_kontekst)"]
     RR --> G1{"Gate 1<br/>reranker score below threshold?"}
     G1 -- yes --> D1["Stage 1 refusal (prog_rerank)"]
     G1 -- no --> G2{"Gate 2<br/>LLM judge: are context and question on the same topic?"}
@@ -63,7 +67,7 @@ flowchart TD
     C --> G3{"Gate 3<br/>coverage below threshold, model says it does not know<br/>or refuses within the first 160 characters?"}
     G3 -- yes --> D3["Stage 1 refusal (coverage / refusal)"]
     G3 -- no --> A1["Answer + Sources"]
-    D2 --> S2["Stage 2: the same chain on the other section<br/>(from the shared search results)"]
+    D2 --> S2["Stage 2 (Auto mode only): the same chain on the other section<br/>(from the shared search results)"]
     D3 --> S2
     D1 --> G4{"Gate 4 (when OGOLNA_ON=true)<br/>Allegro question, blocked topic<br/>or refusal that landed close to the base?"}
     S2 -- hit --> A2["Answer + Sources + section swap note"]
@@ -98,7 +102,7 @@ flowchart TD
 | Reranker threshold | PL −4.0 (calibrated at K=18, a 128 window and the clean BM25 tokenization), EN −3.6 |
 | Coverage threshold | PL 0.20, EN 0.35 |
 | Minimum section margin | `PRZEWAGA_SEKCJI_MIN` = 0.5 |
-| Conversation history window | 3 turns (`OKNO_HISTORII` = 3, API limit `MAX_WPISOW_HISTORII` = 6 messages) |
+| Conversation history window | 3 turns (`OKNO_HISTORII` = 6, API limit `MAX_WPISOW_HISTORII` = 6 messages) |
 
 **The threshold depends on `K_SUROWE_SEKCJI` and the reranker window.** In `src/lang_config.py` the Polish threshold is −4.0 (`Pomiary/POMIAR_PROG_GLOBALNY_K18.md`, measured at `K_SUROWE_SEKCJI=18`, `RERANKER_MAX_LEN=128`, `RERANKER_INT8=true` and the normalized BM25 tokenization). At −4.0, 70/70 golden questions pass, 6/7 account takeover questions pass (5/5 of those that found the article), 50/50 typo questions pass after `spell.correct`, and 14/19 off-topic questions are dropped for free (the earlier −2.75 from the K=6 calibration lost 4 good questions: down to 69/70 golden, 5/7 security and 48/50 typos).
 
@@ -106,7 +110,7 @@ flowchart TD
 
 **The −4.0 threshold on real questions.** On the same real set, where every question has an answer in the base, −4.0 lets through 57/63 questions against 50/63 at −2.75, and refusals despite the source being in the context drop from 7 to 2. The median top1 of real questions is −1.105 against +1.246 on GOLDEN, so real questions sit much closer to the threshold than the tuned set. Counted together with the gate (the question clears the threshold and the source is in the top k), the state before PR 118 (old tokenization, −2.75) against the current one gives hit@1 21 → 26, hit@3 39 → 42 (0.619 → 0.667) and hit@5 39 → 43 over 63 questions. Almost all of the gain comes from the threshold, and in pairs (hit@3: 4 won, 1 lost, p 0.375) it is not yet statistically significant at this sample size. These figures put the user on the tab from the question's label. In the log 876 of 887 turns sit on the default buyer tab, so seller questions arrive from the wrong side. With everyone on the buyer tab, gated hit@3 goes 36 → 40 (0.571 → 0.635), hit@1 19 → 25 (6 won, 0 lost in pairs, p 0.031), sellers hit 16/28 instead of 18/28, and 23 of 63 questions are moved to the other tab. The off-topic side is measured only on curated sets, because the real set contains no such questions.
 
-**Section resolution.** A single hybrid search (`strony.agenci_wszystkich_stron()`) runs across both sections at once, the reranker scores the candidates in a 128 token window, and `strony.rozstrzygnij` picks a side only after reranking, requiring a 0.5 point margin. Below that margin the user stays on their own tab. It is calibrated on both arms at once, because blocking the switches lifts one arm and zeroes the other. When stage 1 falls on the judge, coverage or "the model does not know" gate, stage 2 reruns the gates and generation on the other section from the results already fetched. The optional stage 3 (`OGOLNA_ON`, off in the demo `.env`) starts only after a RAG refusal.
+**Section resolution.** A single hybrid search (`strony.agenci_wszystkich_stron()`) runs across both sections at once, the reranker scores the candidates in a 128 token window, and `strony.rozstrzygnij` picks a side only after reranking. The UI and API (`ChatRequest.strona`, `strona_jawna`) distinguish the default `Auto` mode (`strona='auto'`, `strona_jawna=false`, normalized internally to `kupujacy`) from an explicit `Buying` or `Selling` tab selection (`strona_jawna=true`). In `Auto` mode, switching to the other section requires a 0.5 point margin, and when stage 1 falls on the judge, coverage or "the model does not know" gate, stage 2 reruns the gates and generation on the other section from the results already fetched. When the user explicitly selects `Buying` or `Selling` (`strona_jawna=true`), `strony.rozstrzygnij(..., zablokowana=true)` locks the chosen section and stage 2 is skipped so the explicit choice is never overridden. The optional stage 3 (`OGOLNA_ON`, off in the demo `.env`) starts only after a RAG refusal.
 
 **Retrieval aliases.** Chunks of selected articles get situational vocabulary appended (`src/aliasy.py`), added only to the text that feeds BM25, the embedding and the reranker pair, never to the prompt or to the displayed content. The article on recovering account access never uses the words "broke in", "took over" or "unauthorized", which kept five of seven victim phrasings out of the candidate six entirely. After the alias the family's median top1 moved from −1.709 to 0.591, and the OOD columns of the threshold calibration did not move at all.
 
@@ -205,7 +209,7 @@ The first closed loop on a live ticket: pulling the missing article plus an alia
 ```
 src/            backend: pipeline, gates, retrieval, agents, API, learning loop
 frontend-next/  Next.js frontend, chat and analytics panel
-tests/          686 unit tests, no model calls
+tests/          717 unit tests, no model calls
 docker/         compose, API Dockerfile, Caddy, backup scripts
 RAG/            corpus in git (chunks*.json, docs*/*.md, zestaw_regresji.json); indexes and logs outside git
 Pomiary/        measurement scripts and reports (measure_*.py and outputs/ outside git)

@@ -4,7 +4,7 @@ export const OKNO_COFNIECIA_MS = 15000;
 
 export type Tryb = 'rag' | 'email' | 'rozmowa' | 'ogolna';
 
-export type Strona = 'kupujacy' | 'sprzedajacy';
+export type Strona = 'auto' | 'kupujacy' | 'sprzedajacy';
 
 export interface Wiadomosc {
   role: 'user' | 'assistant';
@@ -65,7 +65,7 @@ export interface ZgloszenieZadanie {
   id_zapytania: string;
   email: string;
   lang: Lang;
-  strona: Strona;
+  strona: 'kupujacy' | 'sprzedajacy' | null;
 }
 
 export interface ZgloszenieOdpowiedz {
@@ -86,6 +86,7 @@ export interface ChatRequestBody {
   bez_korekty: boolean;
   lang: Lang;
   strona: Strona;
+  strona_jawna: boolean;
 }
 
 interface Teksty {
@@ -97,6 +98,7 @@ interface Teksty {
   assistant: string;
   sourcesLabel: string;
   possibleSourcesLabel: string;
+  hintAuto: string;
   hintBuying: string;
   hintSelling: string;
   enterHint: string;
@@ -146,6 +148,7 @@ interface Teksty {
   placeholder: string;
   recipientSeller: string;
   sendShort: string;
+  sideAuto: string;
   sideBuying: string;
   sideSelling: string;
   discardDraft: string;
@@ -191,6 +194,7 @@ export const TEKSTY: Record<Lang, Teksty> = {
     assistant: 'Asystent',
     sourcesLabel: 'Źródła z centrum pomocy',
     possibleSourcesLabel: 'Powiązane strony centrum pomocy',
+    hintAuto: 'Wybieram sekcję automatycznie',
     hintBuying: 'Pytasz jako kupujący',
     hintSelling: 'Pytasz jako sprzedający',
     enterHint: 'Enter wysyła, Shift plus Enter dodaje nową linię',
@@ -207,7 +211,7 @@ export const TEKSTY: Record<Lang, Teksty> = {
       sprzedajacy: ['Ile wynosi prowizja od sprzedaży?', 'Jak wystawić ofertę?', 'Jak odpowiedzieć na dyskusję z kupującym?'],
     },
     welcome:
-      'Witam, jestem Twoim asystentem Allegro. Mogę:\n\n* odpowiadać na pytania na podstawie bazy wiedzy centrum pomocy\n* przygotować wiadomość do sprzedawcy w sprawie reklamacji, zwrotu, faktury lub eskalacji sporu\n\nPrzy oknie wiadomości możesz wybrać, czy pytasz jako kupujący, czy jako sprzedający.\n\nNapisz, w czym mogę pomóc.',
+      'Witam, jestem Twoim asystentem Allegro. Mogę:\n\n* odpowiadać na pytania na podstawie bazy wiedzy centrum pomocy\n* przygotować wiadomość do sprzedawcy w sprawie reklamacji, zwrotu, faktury lub eskalacji sporu\n\nPrzy oknie wiadomości możesz zostawić tryb Auto albo wybrać, czy pytasz jako kupujący, czy jako sprzedający.\n\nNapisz, w czym mogę pomóc.',
     thinking: 'Szukam w centrum pomocy',
     panel: 'Panel statystyk',
     menuOpen: 'Otwórz menu',
@@ -249,6 +253,7 @@ export const TEKSTY: Record<Lang, Teksty> = {
     placeholder: 'Napisz wiadomość…',
     recipientSeller: 'Sprzedawca',
     sendShort: 'Wyślij',
+    sideAuto: 'Auto',
     sideBuying: 'Kupuję',
     sideSelling: 'Sprzedaję',
     discardDraft: 'Porzuć szkic',
@@ -284,6 +289,7 @@ export const TEKSTY: Record<Lang, Teksty> = {
     assistant: 'Assistant',
     sourcesLabel: 'Help center sources',
     possibleSourcesLabel: 'Possibly related help center pages',
+    hintAuto: 'Choosing section automatically',
     hintBuying: 'Asking as a buyer',
     hintSelling: 'Asking as a seller',
     enterHint: 'Enter sends, Shift plus Enter adds a new line',
@@ -300,7 +306,7 @@ export const TEKSTY: Record<Lang, Teksty> = {
       sprzedajacy: ['How much is the selling commission?', 'How do I list an item?', 'How do I reply to a buyer dispute?'],
     },
     welcome:
-      "Welcome, I'm the Allegro assistant. I can:\n\n* answer questions using the help center knowledge base\n* prepare a message to the seller about a complaint, return, invoice, or dispute escalation\n\nNext to the message box you can choose whether you're asking as a buyer or as a seller.\n\nTell me what you need help with.",
+      "Welcome, I'm the Allegro assistant. I can:\n\n* answer questions using the help center knowledge base\n* prepare a message to the seller about a complaint, return, invoice, or dispute escalation\n\nNext to the message box you can keep Auto mode or choose whether you're asking as a buyer or as a seller.\n\nTell me what you need help with.",
     thinking: 'Searching the help center',
     panel: 'Statistics panel',
     menuOpen: 'Open menu',
@@ -342,6 +348,7 @@ export const TEKSTY: Record<Lang, Teksty> = {
     placeholder: 'Type a message…',
     recipientSeller: 'Seller',
     sendShort: 'Send',
+    sideAuto: 'Auto',
     sideBuying: 'Buying',
     sideSelling: 'Selling',
     discardDraft: 'Discard draft',
@@ -427,5 +434,6 @@ export function zbudujZadanie(
     bez_korekty: bezKorekty,
     lang,
     strona,
+    strona_jawna: strona !== 'auto',
   };
 }

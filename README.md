@@ -19,21 +19,25 @@ Cały łańcuch napisany bez frameworka RAG. Zależności produkcyjne to `senten
 | Co mierzone | Wynik |
 |---|---|
 | Baza wiedzy | 668 artykułów, 3828 fragmentów: PL 354 art. (2386 frag.: 888 kupujący, 1498 sprzedający), EN 314 art. (1442 frag.: 641 kupujący, 801 sprzedający) |
-| Trafność wyszukiwania, top 5 | kupujący PL **0.700** · sprzedaż PL **0.950** · kupujący EN **0.760** · sprzedaż EN **1.000** |
+| Trafność wyszukiwania, top 5 (2026-08-26, zestawy ze znanym źródłem) | kupujący PL **0.700** · sprzedaż PL **0.950** · kupujący EN **0.760** · sprzedaż EN **1.000** |
+| Retrieval na 172 realnych pytaniach (baza `B`, tryb `Auto` przy znanej etykiecie) | `cytat` **51/172** · `hit@3` **86/172** · `hit@8` **106/172** |
+| Tryb `Auto` vs jawny wybór `Kupuję`/`Sprzedaję` (`strona_jawna`, 172 realne pytania) | `Auto`: `cytat` **54/172**, `hit@8` **109/172** · jawny wybór na właściwej zakładce: `cytat` **69/172**, `hit@8` **127/172** |
 | Retrieval po aliasach (77 pytań PL ze znanym źródłem) | do generacji **76/77** · źródło wśród linków **62/77** · źródło na 1. miejscu **49/77** · trafienie sekcji **70/77** |
-| Odpowiedź bez odmowy, pełny pipeline (GOLDEN, kupujący PL, 50 pytań) | **49/50** |
-| Oczekiwane źródło w odpowiedzi, pełny pipeline (GOLDEN, kupujący PL, 50 pytań) | **40/50** |
-| Odpowiedź bez odmowy, pełny pipeline (50 realnych pytań z forum Allegro, bez znanego źródła) | **40/50** |
+| Odpowiedź bez odmowy, pełny pipeline (historyczny punkt odniesienia: Bielik-11B, GOLDEN, kupujący PL, 50 pytań) | **49/50** |
+| Oczekiwane źródło w odpowiedzi, pełny pipeline (historyczny punkt odniesienia: Bielik-11B, GOLDEN, kupujący PL, 50 pytań) | **40/50** |
+| Odpowiedź bez odmowy, pełny pipeline (historyczny punkt odniesienia: Bielik-11B, 50 realnych pytań z forum Allegro) | **40/50** |
 | Fałszywe odmowy na bramce pokrycia | PL 0/29 · EN 1/50 |
 | Pytania nie na temat złapane, pełny łańcuch | PL **25/26** (próg rerankera 17, sędzia 8) |
-| Testy jednostkowe | **686** testów jednostkowych, CI na każdym pushu i PR |
+| Testy jednostkowe | **717** testów jednostkowych, CI na każdym pushu i PR |
 | Model odpowiadający | `MODEL` i `MODEL_EN` w `.env`, domyślnie apertus 8B; prefiks dostawcy przełącza wywołanie na OpenRouter |
 
-**Skąd te liczby.** Wiersz „trafność wyszukiwania" to pomiar z 2026-08-26 na ścieżce, która faktycznie obsługuje ruch: korekta literówek, embedding, BM25 i FAISS z RRF po obu sekcjach naraz, reranker, rozstrzygnięcie strony przez `strony.rozstrzygnij`. Zestawy: kupujący PL i EN po 50 pytań, sprzedaż PL 20, sprzedaż EN 19, wszystkie ze znanym źródłem (`Pomiary/dane_measure.json` oraz `RAG/golden_*.json`). Wcześniejsze wartości w tym wierszu (kupujący PL 0.840) pochodziły z innej konfiguracji: jedna sekcja zamiast dwóch i `k_surowe` 20 zamiast 6, więc nie są porównywalne i nie oznaczają regresji.
+**Skąd te liczby.** Wiersz „trafność wyszukiwania" to historyczny pomiar z 2026-08-26 na ścieżce, która obsługuje ruch: korekta literówek, embedding, BM25 i FAISS z RRF po obu sekcjach naraz, reranker, rozstrzygnięcie strony przez `strony.rozstrzygnij`. Zestawy: kupujący PL i EN po 50 pytań, sprzedaż PL 20, sprzedaż EN 19, wszystkie ze znanym źródłem (`Pomiary/dane_measure.json` oraz `RAG/golden_*.json`). Wcześniejsze wartości w tym wierszu (kupujący PL 0.840) pochodziły z innej konfiguracji: jedna sekcja zamiast dwóch i `k_surowe` 20 zamiast 6, więc nie są porównywalne i nie oznaczają regresji.
+
+**Pomiar retrievalu na 172 realnych pytaniach.** Na rozszerzonym zbiorze realnym (`Pomiary/zestaw_realny.json` 63 + `Pomiary/zestaw_realny_llm.json` 109, 0 zł, `Pomiary/POMIAR_R2_RETRIEVAL.md`, `Pomiary/POMIAR_R3_MIKS_STRON.md`) produkcyjna baza `B` (`K=18`, okno 128, `mmarco`) osiąga `cytat 51/172`, `hit@3 86/172` i `hit@8 106/172`. W osobnym eksperymencie A/B rozróżniono domyślny tryb `Auto` (który zachowuje automatyczne przerzuty między sekcjami dla ruchu z domyślnej zakładki) od jawnego kliknięcia `Kupuję` lub `Sprzedaję` (`strona_jawna=true`): na właściwej zakładce blokada przerzutów podnosi `cytat` z `54/172` do `69/172` i `hit@8` z `109/172` do `127/172` (`p = 0.0001`), bez odbierania odpowiedzi użytkownikom zostającym w `Auto`.
 
 **Wiersz o aliasach to inny zestaw.** 77 pytań PL (GOLDEN 50, GOLDEN_SPRZEDAŻ 20, GOLDEN_BEZPIECZEŃSTWO 7), pomiar po dołożeniu słownictwa sytuacyjnego do tekstu retrievalowego. Wobec stanu przed aliasami: źródło na pierwszym miejscu 49 wobec 42, źródło wśród linków 62 wobec 59, trafienie sekcji 70 wobec 60. Jedenaście pytań zyskało poprawny link, zero straciło.
 
-**Znane ograniczenie.** Trafność kupujący PL i EN (0.700 i 0.760) zostaje wyraźnie pod sprzedażową, bo artykuły o koncie, logowaniu i RODO nakładają się między sekcją kupujących i sprzedających. Na zestawie kupujący PL wszystkie sześć przerzutów na sekcję sprzedaży straciło oczekiwane źródło. Zablokowanie przerzutów podnosi ten wynik do 0.780, ale zabiera trafienia użytkownikowi, który stoi na drugiej zakładce, i tam spada ono do zera (`Pomiary/WYNIK_ZLA_ZAKLADKA.json`). Jawny przełącznik strony w interfejsie zamyka tę lukę dla użytkownika, który wie, po której jest stronie.
+**Znane ograniczenie i przełącznik 3-stanowy.** Trafność kupujący PL i EN (0.700 i 0.760) zostaje wyraźnie pod sprzedażową, bo artykuły o koncie, logowaniu i RODO nakładają się między sekcją kupujących i sprzedających. Na zestawie kupujący PL wszystkie sześć przerzutów na sekcję sprzedaży straciło oczekiwane źródło. Zablokowanie przerzutów podnosi ten wynik do 0.780, ale zabiera trafienia użytkownikowi, który stoi na drugiej zakładce, i tam spada ono do zera (`Pomiary/WYNIK_ZLA_ZAKLADKA.json`). Trójstanowy przełącznik `Auto` / `Kupuję` / `Sprzedaję` (`strona_jawna`) w interfejsie i API zamyka tę lukę: w `Auto` działają przerzuty między sekcjami i Etap 2, a jawny wybór `Kupuję` lub `Sprzedaję` blokuje wybraną sekcję.
 
 **O bramkach.** Wiersz „pytania nie na temat" mierzy cały łańcuch na 26 pytaniach spoza bazy (`OOD_SPOZA_TEMATU` 19 plus `OOD_ALLEGRO_POZA_BAZA` 7). Pozostałe 3 pytania z listy `OOD_DO_AUDYTU` pominięto celowo, bo to sensowne pytania sprzedawcy, na które baza ma odpowiedź, więc ich przepuszczenie nie jest błędem. Rozkład pracy między bramkami: próg rerankera zatrzymuje 17, sędzia kontekstu 8, przecieka 1. Fałszywe odmowy na golden: 4/50.
 
@@ -41,7 +45,7 @@ Cały łańcuch napisany bez frameworka RAG. Zależności produkcyjne to `senten
 
 **Trafność mierzy sam retrieval, nie odpowiedź.** Pozycje 4 i 5 nie zawierały oczekiwanego źródła ani razu na żadnym zestawie PL, czyli top 3 i top 5 dają ten sam wynik.
 
-**Trzy wiersze o pełnym pipeline zmierzono na Bieliku-11B.** Wyniki 49/50, 40/50 i 40/50 pochodzą sprzed przełączenia modelu odpowiadającego i nie zostały powtórzone. Opisują ten sam łańcuch z innym modelem generującym, więc są punktem odniesienia, nie stanem bieżącym. GOLDEN ma znane źródło, więc liczy się i odmowa, i trafienie. 50 pytań realnych to ręcznie odsiane pytania o Allegro z `RAG/pytania_realne.jsonl` (5096 wpisów z forum), bez znanego źródła, więc liczy się tylko, czy system w ogóle odpowiedział: 8 odmów sędziego kontekstu, po jednej na bramce rerankera i na „model nie wie".
+**Trzy historyczne wiersze o pełnym pipeline zmierzono na Bieliku-11B.** Wyniki 49/50, 40/50 i 40/50 pochodzą sprzed przełączenia modelu odpowiadającego (na `apertus-8b-instruct`) i nie zostały powtórzone. Opisują ten sam łańcuch z innym modelem generującym, więc są historycznym punktem odniesienia, nie stanem bieżącym. GOLDEN ma znane źródło, więc liczy się i odmowa, i trafienie. 50 pytań realnych to ręcznie odsiane pytania o Allegro z `RAG/pytania_realne.jsonl` (5096 wpisów z forum), bez znanego źródła, więc liczy się tylko, czy system w ogóle odpowiedział: 8 odmów sędziego kontekstu, po jednej na bramce rerankera i na „model nie wie".
 
 ---
 
@@ -53,7 +57,7 @@ flowchart TD
     F --> K["Korektor literówek<br/>Damerau i Levenshtein + próg częstości słowa"]
     K --> E["Embedding mmlw<br/>prefiks 'zapytanie: '"]
     E --> H["Pojedyncze wyszukiwanie hybrydowe po obu sekcjach<br/>(strony.agenci_wszystkich_stron: BM25 + FAISS, RRF → 18 kandydatów na sekcję)"]
-    H --> RR["Reranker: cross-encoder na parach pytanie/(tytuł + fragment)<br/>okno 128 tokenów → strony.rozstrzygnij (przewaga 0.5, top 8 + przytnij_kontekst)"]
+    H --> RR["Reranker: cross-encoder na parach pytanie/(tytuł + fragment)<br/>okno 128 tokenów → strony.rozstrzygnij (przewaga 0.5 w trybie Auto, blokada przy strona_jawna, top 8 + przytnij_kontekst)"]
     RR --> G1{"Bramka 1<br/>wynik rerankera poniżej progu?"}
     G1 -- tak --> D1["Odmowa etapu 1 (prog_rerank)"]
     G1 -- nie --> G2{"Bramka 2<br/>sędzia LLM: kontekst i pytanie o tym samym temacie?"}
@@ -63,7 +67,7 @@ flowchart TD
     C --> G3{"Bramka 3<br/>pokrycie poniżej progu, model pisze że nie wie<br/>albo odmawia w pierwszych 160 znakach?"}
     G3 -- tak --> D3["Odmowa etapu 1 (pokrycie / odmowa)"]
     G3 -- nie --> A1["Odpowiedź + Źródła"]
-    D2 --> S2["Etap 2: ten sam łańcuch na drugiej sekcji<br/>(z wyników wspólnego wyszukiwania)"]
+    D2 --> S2["Etap 2 (tylko w trybie Auto): ten sam łańcuch na drugiej sekcji<br/>(z wyników wspólnego wyszukiwania)"]
     D3 --> S2
     D1 --> G4{"Bramka 4 (gdy OGOLNA_ON=true)<br/>pytanie o Allegro, temat zablokowany<br/>albo odmowa padła blisko bazy?"}
     S2 -- trafiło --> A2["Odpowiedź + Źródła + nota o zamianie sekcji"]
@@ -98,7 +102,7 @@ flowchart TD
 | Próg rerankera | PL −4.0 (kalibrowany przy K=18, oknie 128 i czystej tokenizacji BM25), EN −3.6 |
 | Próg pokrycia | PL 0.20, EN 0.35 |
 | Minimalna przewaga sekcji | `PRZEWAGA_SEKCJI_MIN` = 0.5 |
-| Okno historii rozmowy | 3 tury (`OKNO_HISTORII` = 3, limit API `MAX_WPISOW_HISTORII` = 6 wiadomości) |
+| Okno historii rozmowy | 3 tury (`OKNO_HISTORII` = 6, limit API `MAX_WPISOW_HISTORII` = 6 wiadomości) |
 
 **Próg zależy od `K_SUROWE_SEKCJI` i okna rerankera.** W `src/lang_config.py` próg dla polskiego wynosi −4.0 (`Pomiary/POMIAR_PROG_GLOBALNY_K18.md`, pomiar dla `K_SUROWE_SEKCJI=18`, `RERANKER_MAX_LEN=128`, `RERANKER_INT8=true` oraz znormalizowanej tokenizacji BM25). Przy −4.0 przechodzi 70/70 pytań golden, 6/7 pytań o przejęcie konta (5/5 z trafionym artykułem), 50/50 pytań z literówkami po `spell.correct` i odpada za darmo 14/19 pytań spoza tematu (przy wcześniejszym −2.75 z kalibracji K=6 spadały 4 trafne pytania: do 69/70 golden, 5/7 bezpieczeństwa i 48/50 literówek).
 
@@ -106,7 +110,7 @@ flowchart TD
 
 **Próg −4.0 na pytaniach realnych.** Na tym samym zestawie realnym, gdzie każde pytanie ma odpowiedź w bazie, próg −4.0 przepuszcza 57/63 pytań wobec 50/63 przy −2.75, a odmowy mimo źródła w kontekście spadają z 7 do 2. Mediana top1 pytań realnych to −1.105 wobec +1.246 na GOLDEN, więc realne pytania leżą dużo bliżej progu niż zestaw strojony. Liczone razem z bramką (pytanie przechodzi próg i źródło jest w top k), stan sprzed PR 118 (stara tokenizacja, −2.75) wobec obecnego daje hit@1 21 → 26, hit@3 39 → 42 (0.619 → 0.667) i hit@5 39 → 43 na 63 pytaniach. Prawie cały zysk pochodzi z progu, a w parach (hit@3: 4 wygrane, 1 przegrana, p 0.375) przy tej próbie nie jest jeszcze istotny statystycznie. Te liczby stawiają użytkownika na zakładce z etykiety pytania. W logu 876 z 887 tur stoi na domyślnej zakładce kupującego, więc pytania sprzedawców przychodzą ze złej strony. Przy wszystkich na zakładce kupującego hit@3 z bramką wynosi 36 → 40 (0.571 → 0.635), hit@1 19 → 25 (w parach 6 wygranych, 0 przegranych, p 0.031), sprzedawcy trafiają 16/28 zamiast 18/28, a na drugą zakładkę przenoszone są 23 pytania z 63. Strona pytań spoza tematu jest zmierzona tylko na zestawach kuratorskich, bo zestaw realny ich nie zawiera.
 
-**Rozstrzyganie sekcji.** Pojedyncze wyszukiwanie hybrydowe (`strony.agenci_wszystkich_stron()`) idzie po obu sekcjach naraz, reranker ocenia kandydatów w oknie 128 tokenów, a `strony.rozstrzygnij` wybiera stronę dopiero po rerankingu, wymagając przewagi 0.5 punktu. Poniżej tej przewagi użytkownik zostaje w swojej zakładce. Kalibracja na dwóch ramionach naraz, bo blokada przerzutów podnosi jedno ramię i zeruje drugie. Gdy etap 1 odpadnie na bramce sędziego, pokrycia lub „model nie wie", etap 2 ponawia bramki i generację na drugiej sekcji z już pobranych wyników. Opcjonalny etap 3 (`OGOLNA_ON`, w demo `.env` wyłączony) uruchamia się dopiero po odmowie RAG.
+**Rozstrzyganie sekcji.** Pojedyncze wyszukiwanie hybrydowe (`strony.agenci_wszystkich_stron()`) idzie po obu sekcjach naraz, reranker ocenia kandydatów w oknie 128 tokenów, a `strony.rozstrzygnij` wybiera stronę dopiero po rerankingu. Interfejs i API (`ChatRequest.strona`, `strona_jawna`) rozróżniają domyślny tryb `Auto` (`strona='auto'`, `strona_jawna=false`, wewnętrznie startuje od `kupujacy`) od jawnego wyboru zakładki `Kupuję` lub `Sprzedaję` (`strona_jawna=true`). W trybie `Auto` przełączenie na drugą sekcję wymaga przewagi 0.5 punktu, a gdy etap 1 odpadnie na bramce sędziego, pokrycia lub „model nie wie", etap 2 ponawia bramki i generację na drugiej sekcji z już pobranych wyników. Gdy użytkownik jawnie wybierze `Kupuję` lub `Sprzedaję` (`strona_jawna=true`), `strony.rozstrzygnij(..., zablokowana=true)` blokuje wybraną sekcję, a etap 2 nie jest uruchamiany, więc decyzja użytkownika nie zostaje nadpisana. Opcjonalny etap 3 (`OGOLNA_ON`, w demo `.env` wyłączony) uruchamia się dopiero po odmowie RAG.
 
 **Aliasy retrievalowe.** Chunki wybranych artykułów dostają dopisane słownictwo sytuacyjne (`src/aliasy.py`), doklejane wyłącznie do tekstu idącego do BM25, embeddingu i pary rerankera, nigdy do promptu ani do wyświetlanej treści. Artykuł o odzyskaniu dostępu do konta nie używa ani razu słów „włamał", „przejął", „nieautoryzowany", przez co pięć z siedmiu sformułowań ofiary w ogóle nie wchodziło do szóstki kandydatów. Po aliasie mediana top1 tej rodziny poszła z −1.709 na 0.591, a kolumny OOD w kalibracji progu nie drgnęły.
 
@@ -205,7 +209,7 @@ Pierwsze domknięcie pętli na żywym zgłoszeniu: dociągnięcie brakującego a
 ```
 src/            backend: pipeline, bramki, retrieval, agenci, API, pętla uczenia
 frontend-next/  frontend Next.js, czat i panel analityczny
-tests/          686 testów jednostkowych, bez wywołań modelu
+tests/          717 testów jednostkowych, bez wywołań modelu
 docker/         compose, Dockerfile API, Caddy, skrypty kopii zapasowych
 RAG/            korpus w gicie (chunks*.json, docs*/*.md, zestaw_regresji.json); indeksy i logi poza gitem
 Pomiary/        skrypty pomiarowe i raporty (measure_*.py i outputs/ poza gitem)
