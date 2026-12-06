@@ -26,7 +26,7 @@ Cały łańcuch napisany bez frameworka RAG. Zależności produkcyjne to `senten
 | Odpowiedź bez odmowy, pełny pipeline (50 realnych pytań z forum Allegro, bez znanego źródła) | **40/50** |
 | Fałszywe odmowy na bramce pokrycia | PL 0/29 · EN 1/50 |
 | Pytania nie na temat złapane, pełny łańcuch | PL **25/26** (próg rerankera 17, sędzia 8) |
-| Testy jednostkowe | **685** testy jednostkowe, CI na każdym pushu i PR |
+| Testy jednostkowe | **686** testów jednostkowych, CI na każdym pushu i PR |
 | Model odpowiadający | `MODEL` i `MODEL_EN` w `.env`, domyślnie apertus 8B; prefiks dostawcy przełącza wywołanie na OpenRouter |
 
 **Skąd te liczby.** Wiersz „trafność wyszukiwania" to pomiar z 2026-08-26 na ścieżce, która faktycznie obsługuje ruch: korekta literówek, embedding, BM25 i FAISS z RRF po obu sekcjach naraz, reranker, rozstrzygnięcie strony przez `strony.rozstrzygnij`. Zestawy: kupujący PL i EN po 50 pytań, sprzedaż PL 20, sprzedaż EN 19, wszystkie ze znanym źródłem (`Pomiary/dane_measure.json` oraz `RAG/golden_*.json`). Wcześniejsze wartości w tym wierszu (kupujący PL 0.840) pochodziły z innej konfiguracji: jedna sekcja zamiast dwóch i `k_surowe` 20 zamiast 6, więc nie są porównywalne i nie oznaczają regresji.
@@ -95,12 +95,12 @@ flowchart TD
 | Chunki podawane rerankerowi | `K_SUROWE_SEKCJI` = 18 na sekcję |
 | Okno rerankera | `RERANKER_MAX_LEN` = 128 tokenów, w parze tytuł artykułu plus fragment |
 | Kontekst do generacji | `K_CHUNKOW_SEKCJI` = 8 po `strony.rozstrzygnij`, przycięte przez `przytnij_kontekst` (margines 4 pkt, minimum 3 chunki) |
-| Próg rerankera | PL −2.75 (kalibrowany historycznie przy K=6), EN −3.6 |
+| Próg rerankera | PL −4.0 (kalibrowany przy K=18, oknie 128 i czystej tokenizacji BM25), EN −3.6 |
 | Próg pokrycia | PL 0.20, EN 0.35 |
 | Minimalna przewaga sekcji | `PRZEWAGA_SEKCJI_MIN` = 0.5 |
 | Okno historii rozmowy | 3 tury (`OKNO_HISTORII` = 3, limit API `MAX_WPISOW_HISTORII` = 6 wiadomości) |
 
-**Próg zależy od `K_SUROWE_SEKCJI`.** W `src/lang_config.py` próg dla polskiego wynosi −2.75. Historyczna kalibracja przy K=6 (`Pomiary/POMIAR_PROG_GLOBALNY_K6.md`) wyznaczyła −2.75 jako najwyższy próg, przy którym rodzina pytań o przejęcie konta zostaje w komplecie: przy −2.50 schodzi na 6/7, a wobec −3.00 wszystkie kolumny są identyczne (12/19 pytań spoza tematu i 1/7 pytań o Allegro poza bazą odrzuconych już samym progiem). W bieżącej konfiguracji `K_SUROWE_SEKCJI` wynosi 18.
+**Próg zależy od `K_SUROWE_SEKCJI` i okna rerankera.** W `src/lang_config.py` próg dla polskiego wynosi −4.0 (`Pomiary/POMIAR_PROG_GLOBALNY_K18.md`, pomiar dla `K_SUROWE_SEKCJI=18`, `RERANKER_MAX_LEN=128`, `RERANKER_INT8=true` oraz znormalizowanej tokenizacji BM25). Przy −4.0 przechodzi 70/70 pytań golden, 6/7 pytań o przejęcie konta (5/5 z trafionym artykułem), 50/50 pytań z literówkami po `spell.correct` i odpada za darmo 14/19 pytań spoza tematu (przy wcześniejszym −2.75 z kalibracji K=6 spadały 4 trafne pytania: do 69/70 golden, 5/7 bezpieczeństwa i 48/50 literówek).
 
 **Rozstrzyganie sekcji.** Pojedyncze wyszukiwanie hybrydowe (`strony.agenci_wszystkich_stron()`) idzie po obu sekcjach naraz, reranker ocenia kandydatów w oknie 128 tokenów, a `strony.rozstrzygnij` wybiera stronę dopiero po rerankingu, wymagając przewagi 0.5 punktu. Poniżej tej przewagi użytkownik zostaje w swojej zakładce. Kalibracja na dwóch ramionach naraz, bo blokada przerzutów podnosi jedno ramię i zeruje drugie. Gdy etap 1 odpadnie na bramce sędziego, pokrycia lub „model nie wie", etap 2 ponawia bramki i generację na drugiej sekcji z już pobranych wyników. Opcjonalny etap 3 (`OGOLNA_ON`, w demo `.env` wyłączony) uruchamia się dopiero po odmowie RAG.
 
@@ -178,7 +178,7 @@ Frontend: **Next.js 16 / React 19** (`frontend-next/`, ok. 8.0 tys. linii TSX i 
 
 ## Wersja dwujęzyczna i wysyłka maila
 
-Druga, równoległa ścieżka dla klienta anglojęzycznego: własny embedder (`multilingual-e5-base`), własny indeks, własny sędzia i własne progi odmowy (`prog_rerank` −3.6, `prog_pokrycia` 0.35 wobec −2.75 i 0.20 dla polskiego). Językiem steruje detekcja po częstości słów, nie przełącznik, więc pytanie po polsku zawsze dostaje odpowiedź po polsku.
+Druga, równoległa ścieżka dla klienta anglojęzycznego: własny embedder (`multilingual-e5-base`), własny indeks, własny sędzia i własne progi odmowy (`prog_rerank` −3.6, `prog_pokrycia` 0.35 wobec −4.0 i 0.20 dla polskiego). Językiem steruje detekcja po częstości słów, nie przełącznik, więc pytanie po polsku zawsze dostaje odpowiedź po polsku.
 
 Panel edycji maila ma prawdziwy przycisk wysyłki. Treść idzie do stałej demo-skrzynki sprzedawcy, a na adres klienta trafia wyłącznie potwierdzenie z numerem zgłoszenia, oczyszczoną kategorią (bez znaków sterujących) i klauzulą informacyjną, bez odsyłania surowej treści wiadomości (`tresc`), przez REST Resend i bez SMTP. Bez skonfigurowanego `RESEND_API_KEY` wysyłka zwraca czytelny błąd konfiguracji, nigdy fałszywy sukces. Log serwera zapisuje tylko numer zgłoszenia, kategorię, powód odmowy dostawcy i wynik, nigdy adresu ani treści.
 

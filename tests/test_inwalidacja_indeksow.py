@@ -112,3 +112,16 @@ def test_podmiana_pliku_uniewaznia_cache(tmp_path, monkeypatch):
     assert wynik == [{'tekst': 'drugi'}]
 
     rankings.CHUNKI_CACHE.clear()
+
+
+def test_tokenizacja_usuwa_interpunkcje_i_normalizuje_trigramy():
+    z_interpunkcja = rankings.tokenizacja('Płatności, zwrot? 14 dni!', 'pl')
+    czyste = rankings.tokenizacja('płatności zwrot 14 dni', 'pl')
+    bez_ogonkow = set(rankings.tokenizacja('platnosci', 'pl'))
+
+    assert z_interpunkcja == czyste
+    assert 'zwrot' in z_interpunkcja
+    assert '14' in z_interpunkcja
+    assert all('?' not in t and ',' not in t and '!' not in t for t in z_interpunkcja)
+    assert all('ł' not in t and 'ś' not in t and 'ć' not in t for t in z_interpunkcja)
+    assert {'#pl', 'pla', 'lat', 'nos', 'osc'}.issubset(set(z_interpunkcja) & bez_ogonkow)

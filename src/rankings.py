@@ -6,6 +6,7 @@ from sentence_transformers import CrossEncoder
 import unicodedata
 import pickle
 import os
+import re
 import sys
 import simplemma
 import aliasy
@@ -21,6 +22,7 @@ RERANKER_INT8 = os.getenv('RERANKER_INT8', 'true').lower() in ('1', 'true', 'yes
 ROOT = Path(__file__).resolve().parent.parent
 RAG_DIR = ROOT / 'RAG'
 K_RRF = 60
+TOKENY_BM25 = re.compile(r'[^\W_]+', re.UNICODE)
 DOSZYCIE_SASIADOW_ON = os.getenv('DOSZYCIE_SASIADOW_ON', 'false').lower() in ('1', 'true', 'yes')
 K_SASIEDZI_SEKCJI = int(os.getenv('K_SASIEDZI_SEKCJI', '5'))
 
@@ -202,15 +204,13 @@ def ortografia(token, n=3):
     t = f'#{token}'
     return [t[i:i+n] for i in range(len(t) - n + 1)] if len(t) >= n else [t]
 
-def tokenizacja(tekst:str, lang:str='pl') -> list[str]:
+def tokenizacja(tekst: str, lang: str = 'pl') -> list[str]:
     wynik = []
     lemma_lang = LANG[lang]['lemma_lang']
 
-    for slowo in tekst.split():
-
-        lemantyzacja = simplemma.lemmatize(slowo, lang=lemma_lang)
-
-        wynik.append(normalizacja(lemantyzacja))
+    for slowo in TOKENY_BM25.findall(tekst.lower()):
+        lemantyzacja = normalizacja(simplemma.lemmatize(slowo, lang=lemma_lang))
+        wynik.append(lemantyzacja)
         wynik.extend(ortografia(lemantyzacja, 3))
     return wynik
 
